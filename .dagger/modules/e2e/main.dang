@@ -216,9 +216,9 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   must boot, import and answer its discovery document.
   """
   keycloakCheck: Void @check {
-    let bad = keycloak(ws: fixture("testdata/keycloak/bad"), realmName: "smoke", realmDirectory: "realm")
+    let bad = keycloak(realmImport: fixture("testdata/keycloak/bad").directory("realm"), realmName: "smoke")
     assert(failure(bad.smoke) != "unexpected success", "keycloak smoke accepted a malformed realm")
-    let clean = keycloak(ws: fixture("testdata/keycloak/clean"), realmName: "smoke", realmDirectory: "realm")
+    let clean = keycloak(realmImport: fixture("testdata/keycloak/clean").directory("realm"), realmName: "smoke")
     run(clean.smoke)
     null
   }
