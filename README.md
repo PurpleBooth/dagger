@@ -1,7 +1,7 @@
 # dagger
 
-A collection of reusable [Dagger](https://docs.dagger.io) modules,
-written in Dang — one module per tool, versioned together by repo tag.
+Reusable [Dagger](https://docs.dagger.io) modules, written in Dang —
+one module per tool, versioned together by repo tag.
 Home is the knot (`did:plc:budm5i65xzjhahlb57v6t5yd`); GitHub
 ([PurpleBooth/dagger](https://github.com/PurpleBooth/dagger)) mirrors it
 because `dagger module install` needs a go-gettable host.
@@ -11,7 +11,7 @@ because `dagger module install` needs a go-gettable host.
 Install it pinned to a release tag:
 
 ```console
-$ dagger module install github.com/PurpleBooth/dagger/modules/shfmt@v0.6.0
+$ dagger module install github.com/PurpleBooth/dagger/modules/shfmt@v0.6.1
 ```
 
 Wire its settings in your repo's `dagger.toml`, then `dagger check`
@@ -25,7 +25,7 @@ runs it alongside your own checks.
 | [cog](modules/cog) | Check commit messages follow conventional commits |
 | [gitleaks](modules/gitleaks) | Scan for leaked secrets |
 | [shfmt](modules/shfmt) | Check shell script formatting |
-| [vale](modules/vale) | Lint prose — markdown and Rust comments |
+| [vale](modules/vale) | Lint prose in markdown and Rust comments |
 | [helm-unit](modules/helm-unit) | Run Helm unit tests on every chart it finds |
 | [keycloak](modules/keycloak) | Boot Keycloak with a test realm for OIDC integration tests |
 | [docker](modules/docker) | Build your container image as a CI check |
