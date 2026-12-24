@@ -50,6 +50,21 @@ type Rust {
   clippyTargetLib: Boolean!
 
   """
+  Restrict the extra-target clippy passes to these packages (cargo
+  `-p` names, e.g. ["leaflog-frontend"]). Empty runs the whole
+  workspace for that target. Combine with clippyTargetLib or
+  clippyTargetAllTargets to scope the target kind.
+  """
+  clippyTargetPackages: [String!]!
+
+  """
+  Run the extra-target clippy passes with --all-targets (tests and
+  bins included — wasm-gated test code only compiles under this
+  flag). Mutually exclusive with clippyTargetLib.
+  """
+  clippyTargetAllTargets: Boolean!
+
+  """
   cargo-leptos release to install (without the v prefix, e.g.
   "0.3.11"). Empty string disables the leptos functions entirely.
   The binary is downloaded from the pinned GitHub release and verified
@@ -68,6 +83,8 @@ type Rust {
     clippyTargetFeatures: String! = "",
     clippyTargetNoDefaultFeatures: Boolean! = false,
     clippyTargetLib: Boolean! = false,
+    clippyTargetPackages: [String!]! = [],
+    clippyTargetAllTargets: Boolean! = false,
     leptosToolVersion: String! = "",
     port: Int! = 3000,
     """
@@ -83,6 +100,8 @@ type Rust {
     self.clippyTargetFeatures = clippyTargetFeatures
     self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
     self.clippyTargetLib = clippyTargetLib
+    self.clippyTargetPackages = clippyTargetPackages
+    self.clippyTargetAllTargets = clippyTargetAllTargets
     self.leptosToolVersion = leptosToolVersion
     self.port = port
     self
@@ -198,6 +217,9 @@ cargo-deny --version
   Extra clippy passes, one per configured cross-compile target.
   """
   targets: ClippyTargets! {
+    if (clippyTargetLib and clippyTargetAllTargets) {
+      raise "rust.clippyTargetLib and rust.clippyTargetAllTargets are mutually exclusive"
+    }
     ClippyTargets(
       keys: clippyTargets,
       source: source,
@@ -205,6 +227,8 @@ cargo-deny --version
       features: clippyTargetFeatures,
       noDefaultFeatures: clippyTargetNoDefaultFeatures,
       libOnly: clippyTargetLib,
+      packages: clippyTargetPackages,
+      allTargets: clippyTargetAllTargets,
     )
   }
 
@@ -301,6 +325,8 @@ type ClippyTargets @collection {
   let features: String!
   let noDefaultFeatures: Boolean!
   let libOnly: Boolean!
+  let packages: [String!]!
+  let allTargets: Boolean!
 
   """
   The clippy pass for one target.
@@ -313,6 +339,8 @@ type ClippyTargets @collection {
       features: features,
       noDefaultFeatures: noDefaultFeatures,
       libOnly: libOnly,
+      packages: packages,
+      allTargets: allTargets,
     )
   }
 }
@@ -331,18 +359,27 @@ type TargetClippy {
   let features: String!
   let noDefaultFeatures: Boolean!
   let libOnly: Boolean!
+  let packages: [String!]!
+  let allTargets: Boolean!
 
   """
   cargo clippy for this target, warnings denied.
   """
   clippy: Void @check {
-    let libPart = if (libOnly) { "--lib " } else { "" }
+    let scopePart = if (libOnly) {
+      "--lib "
+    } else if (allTargets) {
+      "--all-targets "
+    } else {
+      ""
+    }
+    let packageParts = packages.map { p => `-p ${p} ` }.join("")
     let ndfPart = if (noDefaultFeatures) { "--no-default-features " } else { "" }
     let featPart = if (features != "") { `--features ${features} ` } else { "" }
     base
       .withExec(["rustup", "target", "add", target])
       .withExec(["bash", "-c", ```sh
-cargo clippy --target ${target} ${libPart}${ndfPart}${featPart}-- -D warnings
+cargo clippy --target ${target} ${scopePart}${packageParts}${ndfPart}${featPart}-- -D warnings
 ```])
       .sync
     null
