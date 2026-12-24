@@ -44,7 +44,7 @@ jobs:
           git push --force origin --tags
 
   # ADR 0004: the knot has no runner, so the workspace check surface
-  # gates the mirror, post-sync. The surface is the self-test: the e2e
+  # gates the mirror, post-sync. The surface is the e2e check: the e2e
   # module drives every tool against real fixtures under testdata/
   # (passing and deliberately failing contracts), while cog and
   # gitleaks audit this repository itself. `dagger check` runs exactly
