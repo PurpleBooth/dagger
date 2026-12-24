@@ -42,6 +42,11 @@ type Keycloak {
   let imported: Container! {
     let plain = container
       .from(self.image)
+      # Keycloak's default heap is 70% of the cgroup; on a constrained
+      # engine (the k8s pod caps the whole engine at ~1.5GiB and the
+      # service runs inside it) that OOM-loops and the service never
+      # opens its port. Absolute caps keep the boot small and fixed.
+      .withEnvVariable("JAVA_OPTS_APPEND", "-Xmx320m -XX:MaxMetaspaceSize=160m")
       .withEnvVariable("KC_BOOTSTRAP_ADMIN_USERNAME", self.adminUsername)
       .withEnvVariable("KC_BOOTSTRAP_ADMIN_PASSWORD", self.adminPassword)
       .withExposedPort(self.port)
