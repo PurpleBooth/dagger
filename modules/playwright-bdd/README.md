@@ -10,10 +10,20 @@ tools-first ADR: one module per tool, no test code in the interface.
 In the module that owns the stack, import the module and call it:
 
 ```console
-$ dagger module install github.com/PurpleBooth/dagger/modules/cucumber@vX.Y.Z
+$ dagger module install github.com/PurpleBooth/dagger/modules/playwright-bdd@vX.Y.Z
 ```
 
 ```dang
+  """
+  Generate the specs into the workspace (run it standalone for local
+  specs and editor support).
+  """
+  generate: Workspace! {
+    PlaywrightBdd
+      .new(ws: self.src, path: "e2e", baseCtr: self.e2eBase)
+      .generate
+  }
+
   """
   Run the BDD suite.
   """
@@ -34,6 +44,10 @@ $ dagger module install github.com/PurpleBooth/dagger/modules/cucumber@vX.Y.Z
 | check | runs |
 |---|---|
 | `test` | install deps, `npx bddgen`, run the generated specs through the playwright module |
+
+`generate` is the public seam over the first half: same install and
+bddgen, returning the workspace with the specs merged in — use it
+standalone or as the base for custom runners.
 
 ## Consumer contract
 

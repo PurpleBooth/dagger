@@ -151,6 +151,17 @@ type PlaywrightBdd {
   }
 
   """
+  Generate the BDD specs and return the workspace with them merged in
+  at path/outputDir. The public seam over the generation pipeline:
+  run it standalone for local specs and editor support, or build
+  custom runners on it. test() is generate plus the shared Playwright
+  runner.
+  """
+  generate: Workspace! {
+    self.generatedWs
+  }
+
+  """
   Generate the BDD specs and run the whole suite through the shared
   Playwright runner.
   """
