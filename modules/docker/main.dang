@@ -1,0 +1,43 @@
+"""
+Build container images from a workspace's Dockerfile.
+
+`image` is the built container — consumers mount it, run it, export
+it. `build` is the CI gate: evaluating the image runs the build, so a
+Dockerfile that does not build is a red check without any extra
+plumbing. There is deliberately no publish here — pushing to a
+registry is the consumer's release flow, not this module's job.
+"""
+type Docker {
+  let ws: Workspace!
+  let dockerfile: String!
+
+  new(
+    ws: Workspace!,
+    """Path to the Dockerfile relative to the workspace root — the conventional name at the root by default, or a subdirectory's Dockerfile for a nested build. Empty skips the build check (for workspaces that build no image); image then errors if used."""
+    dockerfile: String! = "Dockerfile",
+  ) {
+    self.ws = ws
+    self.dockerfile = dockerfile
+    self
+  }
+
+  """The image built from the workspace root with the configured
+     Dockerfile. Build errors surface here, wherever the value is
+     used."""
+  image: Container! {
+    self.ws.directory("/").dockerBuild(dockerfile: self.dockerfile)
+  }
+
+  """Builds the image — the whole Dockerfile runs, so a failing step
+     or an unpullable base image turns this check red. sync forces the
+     lazy Container handle to actually run the build. No dockerfile
+     configured means the workspace builds no image: skip."""
+  build: Void @check {
+    if (self.dockerfile == "") {
+      null
+    } else {
+      self.image.sync
+      null
+    }
+  }
+}
