@@ -28,7 +28,10 @@ jobs:
       - name: Pull the knot, force-update the mirror
         run: |
           git remote add knot https://commit.billie.codes/did:plc:budm5i65xzjhahlb57v6t5yd
-          git fetch knot main --tags
+          # --force on the fetch too: rewritten knot history moves tag
+          # objects, and a plain fetch refuses to clobber local tags —
+          # the mirror must always converge, never reconcile.
+          git fetch --force knot main --tags
           git reset --hard knot/main
           git push --force origin main
           # --force moves existing tags to the knot's values but cannot
