@@ -21,3 +21,6 @@ source = "../../../modules/shfmt"
 
 [imports.Dagger.modules.vale]
 source = "../../../modules/vale"
+
+[imports.Dagger.modules.helm-unit]
+source = "../../../modules/helm-unit"

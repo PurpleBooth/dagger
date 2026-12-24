@@ -1,0 +1,8 @@
+suite: smoke
+templates:
+  - configmap.yaml
+tests:
+  - it: renders a configmap
+    asserts:
+      - isKind:
+          of: ConfigMap

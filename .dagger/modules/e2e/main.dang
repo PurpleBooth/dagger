@@ -196,4 +196,18 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     run(rust(ws: fixed.withNewFile("dagger.toml", "").asWorkspace).fmt)
     null
   }
+
+  """
+  helm-unit: one mixed fixture repo — a chart whose suite must fail,
+  a chart whose suite must pass, and a chart without a test suite that
+  must pass with a skip note. The checks are addressed through the
+  charts collection's get, the way a scoped dag:// row runs.
+  """
+  helmUnitCheck: Void @check {
+    let mixed = helmUnit(ws: fixture("testdata/helm-unit/mixed"))
+    assert(failure(mixed.charts.get("bad").unittest) != "unexpected success", "helm unittest accepted a failing chart")
+    run(mixed.charts.get("good").unittest)
+    run(mixed.charts.get("notested").unittest)
+    null
+  }
 }

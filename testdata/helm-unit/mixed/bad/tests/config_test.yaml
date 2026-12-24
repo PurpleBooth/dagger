@@ -1,0 +1,8 @@
+suite: smoke
+templates:
+  - configmap.yaml
+tests:
+  - it: claims a secret
+    asserts:
+      - isKind:
+          of: Secret
