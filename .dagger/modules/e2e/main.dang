@@ -225,6 +225,18 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   }
 
   """
+  cucumber: a feature with no matching steps must fail at generation
+  (playwright-bdd's missingSteps defaults to fail-on-gen, so the TDD
+  red state is a failed check, not a skipped test); the clean suite
+  must generate, serve and pass.
+  """
+  cucumberCheck: Void @check {
+    assert(failure(cucumber(ws: fixture("testdata/cucumber/bad")).test) != "unexpected success", "cucumber passed a suite with missing steps")
+    run(cucumber(ws: fixture("testdata/cucumber/clean")).test)
+    null
+  }
+
+  """
   docker: a Dockerfile whose build fails must fail build; a working
   one must pass, and an empty dockerfile must skip. The bad fixture
   fails at a build step, the way a broken Dockerfile actually dies —

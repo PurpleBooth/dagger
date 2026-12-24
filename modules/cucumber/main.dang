@@ -1,0 +1,172 @@
+"""
+Cucumber — Gherkin features over the shared Playwright runner.
+
+The consumer's playwright.config.ts calls defineBddConfig() and points
+testDir at the generated specs; its package.json carries playwright-bdd
+as a devDependency. This module runs the generation step (dependency
+install + npx bddgen), merges the generated specs back into the
+workspace, then delegates to the playwright module — base image,
+service wiring, environment, reporters and shards pass through
+unchanged.
+
+Install a check:
+
+    dagger check -m cucumber test
+"""
+type Cucumber {
+  """
+  The workspace: playwright.config.ts with defineBddConfig, the
+  features directory, step definitions, and package.json listing
+  playwright-bdd.
+  """
+  let ws: Workspace!
+
+  """
+  Project directory holding playwright.config.ts, workspace-root
+  relative ("." for a single-project repo).
+  """
+  path: String!
+
+  """
+  Directory bddgen writes the generated specs into, relative to the
+  config file. Must match the consumer's defineBddConfig outputDir;
+  the generated tree is merged back before Playwright discovers tests.
+  """
+  outputDir: String!
+
+  """
+  Base container override for the test run (null: the playwright
+  module derives the image from the project's @playwright/test
+  version).
+  """
+  baseCtr: Container
+
+  """
+  Service under test, bound into the test container as
+  `serviceHostname` (null: the config's own webServer owns the stack).
+  """
+  service: Service
+
+  """
+  Hostname the service is bound as inside the test container.
+  """
+  serviceHostname: String!
+
+  """
+  Environment variables for the test containers, as KEY=VALUE.
+  """
+  environment: [String!]!
+
+  """
+  Extra arguments passed to every `playwright test` invocation.
+  """
+  args: [String!]!
+
+  """
+  Playwright reporters every run uses, alongside the telemetry reporter.
+  """
+  reporters: [String!]!
+
+  """
+  Number of parallel shards the run uses.
+  """
+  shards: Int!
+
+  """
+  Shell commands run after the dependency install, before bddgen —
+  and again in the delegated Playwright run after its own install
+  (build steps the generated specs or steps import; expect the cost
+  twice).
+  """
+  setup: [String!]!
+
+  new(
+    ws: Workspace!,
+    path: String! = ".",
+    outputDir: String! = ".features-gen",
+    baseCtr: Container = null,
+    service: Service = null,
+    serviceHostname: String! = "frontend",
+    environment: [String!]! = [],
+    args: [String!]! = [],
+    reporters: [String!]! = ["list"],
+    shards: Int! = 1,
+    setup: [String!]! = [],
+  ) {
+    self.ws = ws
+    self.path = path
+    self.outputDir = outputDir
+    self.baseCtr = baseCtr
+    self.service = service
+    self.serviceHostname = serviceHostname
+    self.environment = environment
+    self.args = args
+    self.reporters = reporters
+    self.shards = shards
+    self.setup = setup
+    self
+  }
+
+  """
+  The workspace path the generated specs live at: outputDir under the
+  project directory.
+  """
+  let target: String! {
+    if (self.path == ".") {
+      self.outputDir
+    } else {
+      self.path + "/" + self.outputDir
+    }
+  }
+
+  """
+  generate installs the project's dependencies and runs bddgen,
+  producing the generated Playwright specs. The install rides the
+  playwright module's canonical base (its image derivation, package
+  manager detection and cache volumes), with setup and environment
+  applied as in the test run.
+  """
+  let generated: Directory! {
+    playwright(
+      baseCtr: self.baseCtr,
+      environment: self.environment,
+      setup: self.setup,
+    )
+      .project(path: self.path, ws: self.ws)
+      .base(self.ws)
+      .withExec(["npx", "bddgen"])
+      .directory(self.outputDir)
+  }
+
+  """
+  The workspace with the generated specs merged in at path/outputDir.
+  The target is stripped first: the overlay merge only adds and
+  replaces, so specs of deleted features riding in a consumer-committed
+  outputDir would survive it.
+  """
+  let generatedWs: Workspace! {
+    self.ws
+      .withoutDirectory(self.target)
+      .withDirectory(self.target, self.generated)
+  }
+
+  """
+  Generate the BDD specs and run the whole suite through the shared
+  Playwright runner.
+  """
+  test: Void @check {
+    let genWs = self.generatedWs
+    playwright(
+      baseCtr: self.baseCtr,
+      service: self.service,
+      serviceHostname: self.serviceHostname,
+      environment: self.environment,
+      args: self.args,
+      reporters: self.reporters,
+      shards: self.shards,
+      setup: self.setup,
+    )
+      .project(path: self.path, ws: genWs)
+      .test(ws: genWs)
+  }
+}

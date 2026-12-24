@@ -42,6 +42,13 @@ source = "./modules/docker"
 main = false
 check.skip = ["build"]
 
+# cucumber's test needs a config + features workspace; proven by the
+# e2e fixtures like the other tool checks.
+[modules.cucumber]
+source = "./modules/cucumber"
+main = false
+check.skip = ["test"]
+
 [modules.keycloak]
 source = "./modules/keycloak"
 main = false

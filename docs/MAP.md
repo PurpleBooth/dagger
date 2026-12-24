@@ -19,11 +19,13 @@ knot mono-repo (this repo, source of truth)
 │   ├── keycloak/                Keycloak.smoke — boot + realm import + discovery
 │   │                            poll (skips when unconfigured); start (@up) for
 │   │                            real use
-│   └── docker/                  Docker.image (the built container) · Docker.build
-│                                (the CI gate; skips when no Dockerfile configured)
+│   ├── docker/                  Docker.image (the built container) · Docker.build
+│   │                            (the CI gate; skips when no Dockerfile configured)
+│   └── cucumber/                Cucumber.test — bddgen over the upstream
+│                                playwright runner (generate, merge, delegate)
 ├── testdata/                    fixtures — one bad/ and one clean/ case per tool
 │                                (sources, commit messages, config templates)
-├── .dagger/modules/e2e/         the test runner: imports the eight tools, asserts
+├── .dagger/modules/e2e/         the test runner: imports the nine tools, asserts
 │                                bad fails + clean passes (prettier's pattern)
 └── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch),
                                         then `dagger check` — the whole surface —

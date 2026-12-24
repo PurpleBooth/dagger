@@ -1,0 +1,8 @@
+{
+  "name": "cucumber-clean",
+  "private": true,
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "playwright-bdd": "10.0.0"
+  }
+}
