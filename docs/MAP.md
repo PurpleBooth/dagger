@@ -80,6 +80,12 @@ module), wire the dang scopes, and commit `dagger generate` output.
   with must-fail contracts, mirroring dagger/prettier's pattern.
   See [adr/0005-e2e-as-check-surface.md](adr/0005-e2e-as-check-surface.md).
 
+- **All modules native**: every module uses the native manifest
+  (name-only `dagger-module.toml` + `dang.toml` pinning Dang 2.5
+  and the Dagger API), with the dang SDK registered so
+  `WorkspaceSDK.generate.stale` guards generated files. See
+  [adr/0006-all-modules-native.md](adr/0006-all-modules-native.md).
+
 ## Expected next
 
 - More tool modules as real consumers appear (a generic `just`

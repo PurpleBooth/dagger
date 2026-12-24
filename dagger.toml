@@ -37,3 +37,8 @@ check.skip = ["md", "rustComments"]
 [modules.e2e]
 source = ".dagger/modules/e2e"
 
+[modules.dang-sdk]
+source = "dagger.io/sdk/dang"
+
+[sdks.dang]
+module = "dang-sdk"
