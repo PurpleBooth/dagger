@@ -11,14 +11,14 @@ knot mono-repo (this repo, source of truth)
 ├── modules/                     one directory per tool/technology; pure tool
 │   │                            surface, no test code in the interfaces
 │   ├── rust/                    Rust.fmt · Rust.clippy · Rust.test · Rust.deny
-│   │                            (plus Rust.fix-all, per-target clippy, leptos)
 │   ├── cog/                     Cog.check
 │   ├── gitleaks/                Gitleaks.scan
 │   ├── shfmt/                   Shfmt.fmt
 │   ├── vale/                    Vale.md · Vale.rust-comments
 │   ├── helm-unit/               HelmUnit.charts — one unittest per discovered chart
-│   ├── keycloak/                Keycloak.smoke — boot + realm import + discovery poll;
-│   │                            start (@up) brings the server up for real use
+│   ├── keycloak/                Keycloak.smoke — boot + realm import + discovery
+│   │                            poll (skips when unconfigured); start (@up) for
+│   │                            real use
 │   └── docker/                  Docker.image (the built container) · Docker.build
 │                                (the CI gate; skips when no Dockerfile configured)
 ├── testdata/                    fixtures — one bad/ and one clean/ case per tool
@@ -29,14 +29,12 @@ knot mono-repo (this repo, source of truth)
                                         then `dagger check` — the whole surface —
                                         on the mirror
 
-github.com/PurpleBooth/dagger   read-only mirror — exists because installs resolve
-                                only go-gettable hosts; a diverging mirror is a
-                                defect, not a fork to reconcile
+github.com/PurpleBooth/dagger   read-only install mirror (ADR 0002); divergence is
+                                a defect, not a fork to reconcile
 
-consumers                       pin modules/<name>@<tag> in dagger.toml + dang wiring
-(Leaflog, future repos)         and keep one in-repo glue module for the checks that
-                                are consumer-shaped (their binary, their frontend,
-                                their e2e stack)
+consumers                       pin modules/<name>@<tag> (ADR 0002); keep one
+(Leaflog, future repos)         in-repo glue module for the consumer-shaped checks
+                                (binary, frontend, e2e stack)
 ```
 
 ## Data stores
