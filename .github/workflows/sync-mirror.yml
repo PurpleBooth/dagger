@@ -6,6 +6,10 @@
 # the knot and force-updates the mirror so refs match exactly — the
 # knot never pulls from here, and a diverging mirror is a defect, not
 # a fork to reconcile.
+#
+# The workspace checks used to gate the mirror here (ADR 0004, written
+# when the knot had no runner); they run on the knot now —
+# .tangled/workflows/ci.yml — so this job only syncs.
 
 name: Sync mirror
 
@@ -42,41 +46,3 @@ jobs:
           # delete a tag that vanished upstream; mirror-side tag deletion
           # stays manual (they are release pins, rarely removed).
           git push --force origin --tags
-
-  # ADR 0004: the knot has no runner, so the workspace check surface
-  # gates the mirror, post-sync. The surface is the e2e check: the e2e
-  # module drives every tool against real fixtures under testdata/
-  # (passing and deliberately failing contracts), while cog and
-  # gitleaks audit this repository itself. `dagger check` runs exactly
-  # that surface (ADR 0005).
-  tests:
-    name: workspace checks
-    runs-on: ubuntu-24.04
-    needs: sync
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      - name: Install the pinned Dagger CLI
-        env:
-          DAGGER_VERSION: "v1.0.0-beta.34"
-          DAGGER_SHA256_AMD64: "2b0e9a029367da72d8aab15de32121bc1c0f944f5d554e554a4b033f8a29803e"
-          DAGGER_SHA256_ARM64: "a837c76e931095f234c8dc283a7b25eed2562e5b77e433c1fd110cd1018f67b8"
-        run: |
-          case "$(uname -m)" in
-            x86_64) goarch=amd64; sha="${DAGGER_SHA256_AMD64}" ;;
-            aarch64) goarch=arm64; sha="${DAGGER_SHA256_ARM64}" ;;
-            *) echo "unsupported runner architecture: $(uname -m)"; exit 1 ;;
-          esac
-          # the release directory drops the leading v; the tarball name keeps it
-          curl -sfL "https://dl.dagger.io/dagger/releases/${DAGGER_VERSION#v}/dagger_${DAGGER_VERSION}_linux_${goarch}.tar.gz" -o /tmp/dagger.tar.gz
-          echo "${sha}  /tmp/dagger.tar.gz" | sha256sum -c -
-          mkdir -p /tmp/daggerx
-          tar -xzf /tmp/dagger.tar.gz -C /tmp/daggerx
-          install -m 0755 /tmp/daggerx/dagger /usr/local/bin/dagger
-          rm -rf /tmp/dagger.tar.gz /tmp/daggerx
-          dagger version
-
-      - name: Run the workspace check surface
-        run: dagger check --progress plain

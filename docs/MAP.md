@@ -28,9 +28,8 @@ knot mono-repo (this repo, source of truth)
 │                                (sources, commit messages, config templates)
 ├── .dagger/modules/e2e/         the test runner: imports the nine tools, asserts
 │                                bad fails + clean passes (prettier's pattern)
-└── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch),
-                                        then `dagger check` — the whole surface —
-                                        on the mirror
+├── .tangled/workflows/ci.yml    knot CI: `dagger check` + cog bump release
+└── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch)
 
 github.com/PurpleBooth/dagger   read-only install mirror (ADR 0002); divergence is
                                 a defect, not a fork to reconcile

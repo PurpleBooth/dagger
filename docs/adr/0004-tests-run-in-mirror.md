@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted
+Superseded by 0008 — CI runs on the knot (2026-12-25): the knot
+gained a runner, and the workspace checks moved there.
 
 ## Context
 

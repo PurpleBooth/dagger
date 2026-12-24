@@ -1,0 +1,136 @@
+# Check and release on every push to main.
+#
+# The repo's dagger workspace owns the checks: one `dagger check` runs
+# the whole matrix (the e2e module driving every tool against real
+# fixtures under testdata/, cog and gitleaks auditing this repository
+# itself — see dagger.toml, ADR 0005). Releases are cocogitto bumps:
+# cog 7.0.0 (pinned, sha256-verified) reads the conventional commits,
+# writes per-package tags and changelogs, and pushes them back to the
+# knot. Every toolchain lives in engine containers; the runner needs
+# only git, openssh, the pinned dagger CLI, and docker for the engine.
+#
+# Secrets (per-repo, injected as env vars): PUSH_SSH_KEY.
+
+when:
+  - event: push
+    branch: main
+  - event: manual
+engine: microvm
+image: nixos
+environment:
+  # Pinned: the CLI and the engine image move together, and a floating
+  # beta could break the dang manifest format under us.
+  DAGGER_VERSION: v1.0.0-beta.34
+clone:
+  skip: true
+virtualisation:
+  docker:
+    enable: true
+# openssh: the clone and the release push speak the knot's ssh URL.
+# Neither is in the microvm base image.
+dependencies:
+  - openssh
+steps:
+  - name: Clone
+    command: |
+      set -euo pipefail
+      # The knot serves each repo in the object format it was created with
+      # (sha-1 or sha-256); the pipeline's own clone only speaks sha-1, so
+      # probe the format and fetch $TANGLED_SHA into a matching repo.
+      git ls-remote "$TANGLED_REPO_URL" >/dev/null
+      if git ls-remote "$TANGLED_REPO_URL" 2>/dev/null | grep -qE '^[0-9a-f]{64}[[:space:]]'; then
+        fmt=sha256
+      else
+        fmt=sha1
+      fi
+      git init -q --object-format="$fmt"
+      git remote add origin "$TANGLED_REPO_URL"
+      git fetch -q --depth=1 origin "$TANGLED_SHA"
+      git checkout -q FETCH_HEAD
+  - name: Dagger CLI
+    command: |
+      set -euo pipefail
+      # dl.dagger.io and the GitHub release assets stopped serving the
+      # beta.34 tarballs (S3 AccessDenied on every version); the engine
+      # registry still serves the image, and it ships the same binary the
+      # official installer would drop AND the engine uses — so extract the
+      # CLI from it. One artifact, exact pin, no third host involved.
+      #
+      # GHCR's edge intermittently answers 404/403 for manifest requests,
+      # which docker surfaces as "not found"; retry before giving up.
+      i=0
+      until docker pull "registry.dagger.io/engine:${DAGGER_VERSION}"; do
+          docker info 2>/dev/null | grep -iA2 "Registry Mirrors" || true
+          i=$((i + 1))
+          if [ "$i" -ge 3 ]; then
+              exit 1
+          fi
+          sleep 10
+      done
+      id=$(docker create "registry.dagger.io/engine:${DAGGER_VERSION}")
+      docker cp "${id}:/usr/local/bin/dagger" /usr/local/bin/dagger
+      docker rm "$id" >/dev/null
+      dagger version
+  - name: Check
+    command: |
+      set -euo pipefail
+      # The bump commit changes no code; the push it generates re-runs
+      # this workflow, and the release step below is the only thing that
+      # matters there.
+      if git log -1 --format=%s | grep -q '^chore(version): '; then
+        echo "skipping check: HEAD is a version bump commit"
+        exit 0
+      fi
+      dagger check --progress plain
+  - name: Release
+    command: |
+      set -euo pipefail
+      if [[ ${TANGLED_REF:-} != "refs/heads/$TANGLED_REPO_DEFAULT_BRANCH" ]]; then
+        echo "skipping release: $TANGLED_REF (only the default branch releases)"
+        exit 0
+      fi
+      # The bump commit is pushed back to main, which re-triggers this
+      # workflow; there is nothing to release on that run.
+      if git log -1 --format=%s | grep -q '^chore(version): '; then
+        echo "skipping release: HEAD is a version bump commit"
+        exit 0
+      fi
+      # cocogitto reads the conventional commits since the last tag, so
+      # the checkout needs the full history and the tags first.
+      git fetch -q --unshallow origin || git fetch -q origin
+      git fetch -q --tags origin
+      # cocogitto 7.0.0, pinned release asset, sha256-verified — the same
+      # install the cog module performs in its containers (nixpkgs ships
+      # a cocogitto too old for the monorepo bump).
+      case $(uname -m) in
+        x86_64) asset=cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz; nested=x86_64-unknown-linux-musl/cog; want=e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb ;;
+        aarch64) asset=cocogitto-7.0.0-aarch64-unknown-linux-gnu.tar.gz; nested=aarch64-unknown-linux-gnu/cog; want=379949f50c4f8245ef9532913e83f351c048b55e40ebd52ed8a850642c07a753 ;;
+        *) echo unsupported-arch; exit 1 ;;
+      esac
+      curl -sfL --retry 3 --retry-all-errors "https://github.com/cocogitto/cocogitto/releases/download/7.0.0/$asset" -o /tmp/cog.asset
+      got=$(sha256sum /tmp/cog.asset | cut -d' ' -f1)
+      test "$got" = "$want"
+      tar -xzf /tmp/cog.asset -C /tmp
+      install -m 0755 "/tmp/$nested" /usr/local/bin/cog
+      rm -rf /tmp/cog.asset /tmp/x86_64-unknown-linux-musl /tmp/aarch64-unknown-linux-gnu
+      cog --version
+      # Commit identity and ssh signing, the same the local bumps use.
+      git config user.name "Billie Thompson"
+      git config user.email "$TANGLED_REPO_DID"
+      install -m 0600 -D /dev/null "$HOME/.ssh/id_tangled"
+      printf '%s\n' "$PUSH_SSH_KEY" > "$HOME/.ssh/id_tangled"
+      chmod 0600 "$HOME/.ssh/id_tangled"
+      ssh-keyscan -H "${TANGLED_REPO_KNOT}" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+      git config gpg.format ssh
+      git config user.signingkey "$HOME/.ssh/id_tangled"
+      git config commit.gpgsign true
+      # Pushes go over ssh; the pipeline clone URL speaks https.
+      git remote set-url origin "git@${TANGLED_REPO_KNOT}:${TANGLED_REPO_REPO_DID}"
+      # One tag per changed package plus changelogs at the package paths;
+      # the bump commit + tags land here, the push back to main re-runs
+      # this workflow as a no-op.
+      cog bump --auto
+      git push origin "refs/heads/$TANGLED_REPO_DEFAULT_BRANCH" --tags
+substituters:
+  https://nix-community.cachix.org: nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=
+  https://cache.nixos.org: cache.nixos.org-1:6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=
