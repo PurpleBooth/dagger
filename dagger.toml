@@ -34,9 +34,6 @@ main = false
 # Collection rows cannot be check.skip-ped (skip only reaches
 # main-type checks), so the fixtures are pruned from discovery
 # instead — same knob a consumer uses to skip vendored charts.
-# Collection rows cannot be check.skip-ped (skip only reaches
-# main-type checks), so the fixtures are pruned from discovery
-# instead — same knob a consumer uses to skip vendored charts.
 [modules.helm-unit.settings]
 exclude = ["testdata"]
 
