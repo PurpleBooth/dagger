@@ -10,6 +10,12 @@ a floating image catches stable drift in every run instead of once a
 week. Cargo caches live in engine cache volumes named `rust-cargo-*`
 so every consumer shares warm dependency and target layers; point
 your own rust builds at the same volumes to join the warmth.
+
+Optional capabilities, off by default so plain rust workspaces see no
+extra surface: set `clippyTargets` to run clippy once per extra
+target (wasm and friends, `dag://rust/targets`), and set
+`leptosToolVersion` to unlock the cargo-leptos build/serve plumbing
+(`rust.leptos`, `rust.build`, `rust.serve`).
 """
 type Rust {
   """
@@ -19,8 +25,58 @@ type Rust {
   """
   source: Directory!
 
-  new(ws: Workspace!) {
+  """
+  Extra targets to clippy once each, e.g. ["wasm32-unknown-unknown"].
+  Each target becomes its own check under dag://rust/targets.
+  """
+  clippyTargets: [String!]!
+
+  """
+  Shared clippy flags for the extra targets: cargo features to enable,
+  e.g. "hydrate". All targets share this scope.
+  """
+  clippyTargetFeatures: String!
+
+  """
+  Pass --no-default-features on the extra-target clippy passes.
+  """
+  clippyTargetNoDefaultFeatures: Boolean!
+
+  """
+  Restrict the extra-target clippy passes to --lib (typical for wasm
+  crates; the workspace pass already covers bins and tests).
+  """
+  clippyTargetLib: Boolean!
+
+  """
+  cargo-leptos release to install (without the v prefix, e.g.
+  "0.3.11"). Empty string disables the leptos functions entirely.
+  The binary is downloaded from the pinned GitHub release and verified
+  against the release's own .sha256 sidecar.
+  """
+  leptosToolVersion: String!
+
+  """
+  Port the leptos dev server listens on (LEPTOS_SITE_ADDR).
+  """
+  port: Int!
+
+  new(
+    ws: Workspace!,
+    clippyTargets: [String!]! = [],
+    clippyTargetFeatures: String! = "",
+    clippyTargetNoDefaultFeatures: Boolean! = false,
+    clippyTargetLib: Boolean! = false,
+    leptosToolVersion: String! = "",
+    port: Int! = 3000,
+  ) {
     self.source = ws.directory("/")
+    self.clippyTargets = clippyTargets
+    self.clippyTargetFeatures = clippyTargetFeatures
+    self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
+    self.clippyTargetLib = clippyTargetLib
+    self.leptosToolVersion = leptosToolVersion
+    self.port = port
     self
   }
 
@@ -130,4 +186,150 @@ cargo-deny --version
       .directory("/src")
   }
 
+  """
+  Extra clippy passes, one per configured cross-compile target.
+  """
+  targets: ClippyTargets! {
+    ClippyTargets(
+      keys: clippyTargets,
+      source: source,
+      base: base,
+      features: clippyTargetFeatures,
+      noDefaultFeatures: clippyTargetNoDefaultFeatures,
+      libOnly: clippyTargetLib,
+    )
+  }
+
+  """
+  Leptos toolchain base: rust base + wasm target + pinned
+  cargo-leptos binary. Empty until leptosToolVersion is set. Compose
+  your own instances from it (extra env, service bindings, ports) —
+  serve is just the one-instance convenience form.
+  """
+  leptos: Container! {
+    if (leptosToolVersion == "") {
+      raise "rust.leptosToolVersion is not set — set it to a cargo-leptos version (e.g. \"0.3.11\") to enable the leptos functions"
+    }
+    leptosBase
+  }
+
+  """
+  cargo leptos build. Returns the container after the build; pull
+  artifacts out of the cargo target dir (CARGO_TARGET_DIR=/target in
+  this image, site assets under /target/site).
+  """
+  build: Container! {
+    leptos
+      .withExec(["cargo", "leptos", "build"])
+  }
+
+  """
+  One leptos dev server instance (cargo leptos serve) on the
+  configured port. With leptosToolVersion unset this degrades to an
+  idle no-op service so `dagger start` stays harmless in plain rust
+  workspaces; multi-instance setups should compose from rust.leptos
+  instead.
+  """
+  @up
+  serve: Service! {
+    if (leptosToolVersion == "") {
+      container
+        .from("alpine:3.22.1")
+        .withDefaultArgs(["sleep", "infinity"])
+        .asService
+    } else {
+      leptos
+        .withEnvVariable("LEPTOS_SITE_ADDR", `0.0.0.0:${port}`)
+        .withDefaultArgs(["cargo", "leptos", "serve"])
+        .withExposedPort(port)
+        .asService
+    }
+  }
+
+  """
+  Leptos toolchain layer: rust base + wasm target + the pinned
+  cargo-leptos release, sidecar-verified.
+  """
+  let leptosBase: Container! {
+    base
+      .withExec(["rustup", "target", "add", "wasm32-unknown-unknown"])
+      .withExec(["bash", "-c", ```sh
+set -euxo pipefail
+case $(uname -m) in
+  x86_64) triple=x86_64-unknown-linux-gnu ;;
+  aarch64) triple=aarch64-unknown-linux-gnu ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+base_url=https://github.com/leptos-rs/cargo-leptos/releases/download/v${leptosToolVersion}
+cd /tmp
+curl -sfL --retry 3 --retry-all-errors "$base_url/cargo-leptos-$triple.tar.gz" -o cargo-leptos-$triple.tar.gz
+curl -sfL --retry 3 --retry-all-errors "$base_url/cargo-leptos-$triple.tar.gz.sha256" -o cargo-leptos-$triple.tar.gz.sha256
+sha256sum -c cargo-leptos-$triple.tar.gz.sha256
+mkdir -p clx && tar -xzf cargo-leptos-$triple.tar.gz -C clx
+install -m 0755 clx/cargo-leptos-$triple/cargo-leptos /usr/local/bin/cargo-leptos
+rm -rf clx cargo-leptos-$triple.tar.gz*
+cargo-leptos --version
+```])
+  }
+}
+
+"""
+Extra clippy targets, keyed by target triple.
+"""
+type ClippyTargets @collection {
+  """
+  Target triples, in configured order.
+  """
+  keys: [String!]! @keys
+  let source: Directory!
+  let base: Container!
+  let features: String!
+  let noDefaultFeatures: Boolean!
+  let libOnly: Boolean!
+
+  """
+  The clippy pass for one target.
+  """
+  target(key: String!): TargetClippy! @get {
+    TargetClippy(
+      target: key,
+      source: source,
+      base: base,
+      features: features,
+      noDefaultFeatures: noDefaultFeatures,
+      libOnly: libOnly,
+    )
+  }
+}
+
+"""
+Clippy restricted to one cross-compile target: rustup target add,
+then cargo clippy --target with the configured scope.
+"""
+type TargetClippy {
+  """
+  The target triple this pass compiles for.
+  """
+  target: String!
+  let source: Directory!
+  let base: Container!
+  let features: String!
+  let noDefaultFeatures: Boolean!
+  let libOnly: Boolean!
+
+  """
+  cargo clippy for this target, warnings denied.
+  """
+  clippy: Void @check {
+    let libPart = if (libOnly) { "--lib " } else { "" }
+    let ndfPart = if (noDefaultFeatures) { "--no-default-features " } else { "" }
+    let featPart = if (features != "") { `--features ${features} ` } else { "" }
+    base
+      .withExec(["rustup", "target", "add", target])
+      .withExec(["bash", "-c", ```sh
+cargo clippy --target ${target} ${libPart}${ndfPart}${featPart}-- -D warnings
+```])
+      .sync
+    null
+  }
 }
