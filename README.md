@@ -2,7 +2,7 @@
 
 Reusable [Dagger](https://docs.dagger.io) modules, written in Dang —
 one module per tool, versioned together by repo tag.
-Home is the knot (`did:plc:budm5i65xzjhahlb57v6t5yd`); GitHub
+Home is on [tangled](https://tangled.org/billie.codes/dagger); GitHub
 ([PurpleBooth/dagger](https://github.com/PurpleBooth/dagger)) mirrors it
 because `dagger module install` needs a go-gettable host.
 
