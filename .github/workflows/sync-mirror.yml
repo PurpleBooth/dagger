@@ -24,6 +24,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          # The default job credential has contents:write but no workflows
+          # permission, so any sync carrying a sync-mirror.yml change is
+          # rejected outright; CHECKOUT_TOKEN is a PAT scoped for both.
+          token: ${{ secrets.CHECKOUT_TOKEN }}
 
       - name: Pull the knot, force-update the mirror
         run: |
