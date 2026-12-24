@@ -186,10 +186,11 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   """
   fixAll: the fixed bad fixture must pass the fmt gate. Only fmt —
   the fixture's failing test is logic, and no fixer repairs logic;
-  fixers are for the mechanical layers.
+  fixers are for the mechanical layers. fixAll is a generator, so
+  the probe runs against the changeset's after-tree.
   """
   rustFixCheck: Void @check {
-    let fixed = rust(ws: fixture("testdata/rust/bad")).fixAll
+    let fixed = rust(ws: fixture("testdata/rust/bad")).fixAll.changeset.after
     # the fixed tree leaves the repo (a container-born directory with no
     # enclosing dagger.toml), so give the probe copy its own workspace
     # config before handing it back to the module
