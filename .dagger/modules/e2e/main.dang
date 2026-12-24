@@ -129,9 +129,13 @@ git commit -qF message.txt
         .withWorkdir("/src")
         .withExec(["sh", "-c", ```sh
 set -e
-# dd|base64 bounds the read; `tr < /dev/urandom | head` would leave
-# tr SIGPIPEd and set -e would abort on the assignment's exit code.
-key=AKIA$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -dc 'A-Z0-9' | cut -c1-16)
+# 16 DISTINCT chars sampled from [A-Z0-9]: detection rides on the
+# generic-api-key rule's entropy gate in gitleaks 8.30.1 defaults (the
+# dedicated AWS rule does not fire here), and low-entropy draws --
+# repeated or short -- fall under the gate, so gitleaks stays silent
+# and this must-fail contract flakes. Distinct chars mean ~4.2 bits,
+# comfortably over the gate, every time.
+key=AKIA$(printf 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' | fold -w1 | shuf -n16 | tr -d '\n')
 sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
 ```]),
     )
