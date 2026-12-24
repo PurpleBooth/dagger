@@ -1,0 +1,31 @@
+"""
+shfmt checks — shell script formatting across the workspace.
+
+Runs mvdan's shfmt over every shell script it finds. `fmt` fails with a
+diff when any file is unformatted; point CI at it with
+`dagger check -m shfmt fmt`.
+"""
+type Shfmt {
+  """
+  The repository to check.
+  """
+  source: Directory!
+
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  """
+  shfmt -d over the workspace; a diff means unformatted shell scripts.
+  """
+  fmt: Void @check {
+    container
+      .from("mvdan/shfmt:v3.15.0-alpine")
+      .withWorkdir("/src")
+      .withMountedDirectory(".", self.source)
+      .withExec(["shfmt", "-d", "."])
+      .sync
+    null
+  }
+}
