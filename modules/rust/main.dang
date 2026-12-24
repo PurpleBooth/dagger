@@ -37,10 +37,13 @@ rm -rf /var/lib/apt/lists/*
       .withEnvVariable("CARGO_NET_RETRY", "5")
       .withMountedCache("/usr/local/cargo/registry", cacheVolume("rust-cargo-registry"))
       .withMountedCache("/usr/local/cargo/git", cacheVolume("rust-cargo-git"))
-      .withMountedCache("/src/target", cacheVolume("rust-cargo-target"))
+      # the target cache mounts OUTSIDE /src so directory("/src") stays
+      # pure source — fixAll returns a tree a consumer can write back
+      # without shipping build artifacts
+      .withMountedCache("/target", cacheVolume("rust-cargo-target"))
       .withDirectory("/src", source)
       .withWorkdir("/src")
-      .withEnvVariable("CARGO_TARGET_DIR", "/src/target")
+      .withEnvVariable("CARGO_TARGET_DIR", "/target")
   }
 
   """
@@ -107,6 +110,24 @@ cargo-deny --version
       .withExec(["cargo", "deny", "--workspace", "check", "--hide-inclusion-graph"])
       .sync
     null
+  }
+
+  """
+  Apply the fixers and return the fixed tree: cargo fix first (rustc
+  suggestions), then clippy --fix (lint suggestions), then cargo fmt
+  (normalise). Nothing is written back automatically — the returned
+  Directory is the proposal; the consumer decides what to do with it
+  (withDirectory it into their own source, diff it, commit it).
+  --allow-dirty/--allow-staged/--allow-no-vcs keep the fixers
+  working over whatever git state the workspace carries (fresh
+  checkouts, plain directories, dirty trees).
+  """
+  fixAll: Directory! {
+    base
+      .withExec(["cargo", "fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged", "--allow-no-vcs"])
+      .withExec(["cargo", "clippy", "--fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged", "--allow-no-vcs", "--", "-D", "warnings"])
+      .withExec(["cargo", "fmt", "--all"])
+      .directory("/src")
   }
 
 }
