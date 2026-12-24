@@ -35,3 +35,6 @@ path = "modules/keycloak"
 
 [monorepo.packages.vale]
 path = "modules/vale"
+
+[monorepo.packages.playwright-bdd]
+path = "modules/playwright-bdd"
