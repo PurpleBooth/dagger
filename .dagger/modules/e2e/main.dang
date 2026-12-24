@@ -103,6 +103,21 @@ git commit -qF message.txt
   }
 
   """
+  shellcheck: a script with a shellcheck finding must fail (extension and
+  shebang discovery alike), and so must a tangled workflow step with
+  one; the clean fixtures pass both checks.
+  """
+  shellCheck: Void @check {
+    let bad = shellcheck(ws: fixture("testdata/shellcheck/bad"))
+    assert(failure(bad.check) != "unexpected success", "shellcheck accepted a script with findings")
+    assert(failure(bad.workflowSteps) != "unexpected success", "shellcheck accepted a workflow step with findings")
+    let clean = shellcheck(ws: fixture("testdata/shellcheck/clean"))
+    run(clean.check)
+    run(clean.workflowSteps)
+    null
+  }
+
+  """
   cog: the non-conventional tip commit must fail check, the
   conventional history must pass. Two separate fixture repos — cog
   audits the whole history, so one repo cannot hold both cases.

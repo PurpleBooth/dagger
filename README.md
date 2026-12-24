@@ -25,6 +25,7 @@ runs it alongside your own checks.
 | [cog](modules/cog) | Check commit messages follow conventional commits |
 | [gitleaks](modules/gitleaks) | Scan for leaked secrets |
 | [shfmt](modules/shfmt) | Check shell script formatting |
+| [shellcheck](modules/shellcheck) | Lint shell scripts and workflow steps |
 | [vale](modules/vale) | Lint prose in markdown and Rust comments |
 | [helm-unit](modules/helm-unit) | Run Helm unit tests on every chart it finds |
 | [keycloak](modules/keycloak) | Boot Keycloak with a test realm for OIDC integration tests |

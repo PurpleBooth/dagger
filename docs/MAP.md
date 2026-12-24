@@ -14,6 +14,7 @@ knot mono-repo (this repo, source of truth)
 │   ├── cog/                     Cog.check
 │   ├── gitleaks/                Gitleaks.scan
 │   ├── shfmt/                   Shfmt.fmt
+│   ├── shellcheck/              Shellcheck.check · Shellcheck.workflowSteps
 │   ├── vale/                    Vale.md · Vale.rust-comments
 │   ├── helm-unit/               HelmUnit.charts — one unittest per discovered chart
 │   ├── keycloak/                Keycloak.smoke — boot + realm import + discovery

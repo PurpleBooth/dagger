@@ -1,0 +1,4 @@
+steps:
+  - name: broken
+    command: |
+      rsync -a $DIR /tmp/dest

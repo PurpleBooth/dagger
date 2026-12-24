@@ -1,0 +1,144 @@
+"""
+shellcheck — shell script linting across the workspace.
+
+Lints every shell script it finds: files ending in .sh or .bash, plus
+extensionless files whose first bytes carry the #! magic for a shell
+interpreter. Also lints the steps of tangled workflows: every
+`.steps[].command` of .tangled/workflows/*.yml, checked the way the
+runner runs them (each step as its own bash script). Point CI at it
+with `dagger check Shell.check`.
+"""
+type Shellcheck {
+  """
+  The repository to check.
+  """
+  source: Directory!
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  """
+  The lint container: bookworm with shellcheck v0.11.0, pinned release
+  asset, sha256-verified, plus a YAML reader for the workflow gate.
+  """
+  let ciTools: Container! {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["apt-get", "update"])
+      .withExec([
+        "apt-get", "install", "-y", "--no-install-recommends",
+        "ca-certificates", "curl", "python3-minimal", "python3-yaml",
+        "xz-utils",
+      ])
+      .withExec([
+        "bash", "-c",
+        ```sh
+        set -eu
+        case "$(uname -m)" in
+          x86_64) asset=shellcheck-v0.11.0.linux.x86_64.tar.xz; nested=shellcheck-v0.11.0/shellcheck; want=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 ;;
+          aarch64) asset=shellcheck-v0.11.0.linux.aarch64.tar.xz; nested=shellcheck-v0.11.0/shellcheck; want=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 ;;
+          *) echo "unsupported arch: $(uname -m)" >&2; exit 1 ;;
+        esac
+        curl -sfL --retry 3 --retry-all-errors "https://github.com/koalaman/shellcheck/releases/download/v0.11.0/$asset" -o /tmp/shellcheck.asset
+        echo "$want  /tmp/shellcheck.asset" | sha256sum -c -
+        tar -xJf /tmp/shellcheck.asset -C /tmp
+        install -m 0755 "/tmp/$nested" /usr/local/bin/shellcheck
+        shellcheck --version
+        ```,
+      ])
+  }
+
+  """
+  shellcheck over every shell script in the workspace: .sh/.bash by
+  extension, or a first line carrying the #! magic with a shell
+  interpreter (sh, bash, dash, zsh, ash, mksh). Nothing to lint
+  passes — a repo without scripts doesn't break CI by pinning the
+  module.
+  """
+  check: Void @check {
+    self.ciTools
+      .withDirectory("/src", self.source)
+      .withWorkdir("/src")
+      .withExec([
+        "bash", "-c",
+        ```sh
+        set -eu
+        list=$(mktemp)
+        find . -type f -not -path './.git/*' -print0 | while IFS= read -r -d '' f; do
+          case "$f" in
+            *.sh|*.bash) printf '%s\0' "$f" >> "$list"; continue ;;
+          esac
+          # Extensionless: read the first bytes, look for the #! magic.
+          first=$(dd if="$f" bs=64 count=1 2>/dev/null | tr -d '\0' | head -n 1)
+          case "$first" in
+            '#!'*)
+              interp=""
+              for word in $first; do
+                case "$word" in
+                  '#!'|'#!/usr/bin/env'|'#!/bin/env') ;;
+                  *) interp="$word"; break ;;
+                esac
+              done
+              case "$(basename "$interp")" in
+                sh|bash|dash|zsh|ash|mksh|busybox) printf '%s\0' "$f" >> "$list" ;;
+              esac
+              ;;
+          esac
+        done
+        if [ -s "$list" ]; then
+          xargs -0 shellcheck -x < "$list"
+        else
+          echo "no shell scripts found"
+        fi
+        ```,
+      ])
+      .sync
+    null
+  }
+
+  """
+  Shell gate over the workflows: every `.steps[].command` of
+  .tangled/workflows/*.yml lands in a file named after the workflow,
+  step index and step name, and shellcheck checks them as bash — the
+  runner executes each step as its own `bash -lc` without errexit, so
+  lint every command as a bash script. A repo without tangled
+  workflows passes.
+  """
+  workflowSteps: Void @check {
+    self.ciTools
+      .withDirectory("/src", self.source)
+      .withWorkdir("/src")
+      .withExec([
+        "bash", "-c",
+        ```sh
+        set -eu
+        if ! ls .tangled/workflows/*.yml >/dev/null 2>&1; then
+          echo "no tangled workflows found"
+          exit 0
+        fi
+        dir=$(mktemp -d)
+        python3 - "$dir" <<'PYEOF'
+        import glob
+        import re
+        import sys
+
+        import yaml
+
+        out = sys.argv[1]
+        for workflow in sorted(glob.glob(".tangled/workflows/*.yml")):
+            doc = yaml.safe_load(open(workflow, encoding="utf-8")) or {}
+            for i, step in enumerate(doc.get("steps") or []):
+                base = workflow.split("/")[-1]
+                name = re.sub(r"[^A-Za-z0-9]+", "-", step.get("name") or "step-%d" % i).strip("-")
+                command = step.get("command") or ""
+                with open("%s/%s--%d-%s.sh" % (out, base, i, name), "w", encoding="utf-8") as f:
+                    f.write(command)
+        PYEOF
+        shellcheck -s bash "$dir"/*.sh
+        ```,
+      ])
+      .sync
+    null
+  }
+}

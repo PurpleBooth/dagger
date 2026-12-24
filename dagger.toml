@@ -27,6 +27,11 @@ source = "./modules/shfmt"
 main = false
 check.skip = ["fmt", "fix"]
 
+[modules.shellcheck]
+check.skip = ["check", "workflowSteps"]
+source = "./modules/shellcheck"
+main = false
+
 [modules.helm-unit]
 source = "./modules/helm-unit"
 main = false

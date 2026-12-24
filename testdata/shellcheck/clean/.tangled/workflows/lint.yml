@@ -1,0 +1,5 @@
+steps:
+  - name: clean
+    command: |
+      set -eu
+      rsync -a "$DIR" /tmp/dest

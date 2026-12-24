@@ -38,3 +38,6 @@ path = "modules/vale"
 
 [monorepo.packages.playwright-bdd]
 path = "modules/playwright-bdd"
+
+[monorepo.packages.shellcheck]
+path = "modules/shellcheck"

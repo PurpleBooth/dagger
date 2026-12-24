@@ -10,6 +10,9 @@ dagger = "v1.0.0-beta.34"
 [imports.Dagger.modules.rust]
 source = "../../../modules/rust"
 
+[imports.Dagger.modules.shellcheck]
+source = "../../../modules/shellcheck"
+
 [imports.Dagger.modules.cog]
 source = "../../../modules/cog"
 
