@@ -50,27 +50,13 @@ steps:
   - name: Dagger CLI
     command: |
       set -euo pipefail
-      # dl.dagger.io and the GitHub release assets stopped serving the
-      # beta.34 tarballs (S3 AccessDenied on every version); the engine
-      # registry still serves the image, and it ships the same binary the
-      # official installer would drop AND the engine uses — so extract the
-      # CLI from it. One artifact, exact pin, no third host involved.
-      #
-      # GHCR's edge intermittently answers 404/403 for manifest requests,
-      # which docker surfaces as "not found"; retry before giving up.
-      i=0
-      until docker pull "registry.dagger.io/engine:${DAGGER_VERSION}"; do
-          docker info 2>/dev/null | grep -iA2 "Registry Mirrors" || true
-          i=$((i + 1))
-          if [ "$i" -ge 3 ]; then
-              exit 1
-          fi
-          sleep 10
-      done
-      id=$(docker create "registry.dagger.io/engine:${DAGGER_VERSION}")
-      docker cp "${id}:/usr/local/bin/dagger" /usr/local/bin/dagger
-      docker rm "$id" >/dev/null
+      # dl.dagger.io serves the pinned release again; the install script
+      # drops the exact binary into ~/.local/bin — no docker involved for
+      # the CLI (docker stays for the engine the CLI starts itself).
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="$HOME/.local/bin" sh
+      export PATH="$HOME/.local/bin:$PATH"
       dagger version
+
   - name: Check
     command: |
       set -euo pipefail
