@@ -23,7 +23,7 @@ type Keycloak {
        are mounted at /opt/keycloak/data/import). Empty = no import; the
        smoke check then skips instead of booting the server."""
     realmDirectory: String! = "",
-    """Container port Keycloak listens on (KC always binds 8080; this is
+    """Container port Keycloak listens on (wired through --http-port;
        what the smoke probe and service bindings use)."""
     port: Int! = 8080,
   ) {
@@ -37,7 +37,7 @@ type Keycloak {
     self
   }
 
-  """Keycloak with the realm mounted and boot arguments set — the value
+  """Keycloak with the realm import mounted when configured — the value
      behind start."""
   let imported: Container! {
     let plain = container
@@ -54,24 +54,21 @@ type Keycloak {
 
   """The long-lived Keycloak service — `dagger start` brings it up."""
   start: Service! @up {
-    let boot = if (self.realmDirectory == "") {
-      ["/opt/keycloak/bin/kc.sh", "start-dev", "--http-port", "${self.port}"]
-    } else {
-      ["/opt/keycloak/bin/kc.sh", "start-dev", "--import-realm", "--http-port", "${self.port}"]
-    }
-    self.imported.withExec(boot).asService()
+    self.imported
+      .withExec(["/opt/keycloak/bin/kc.sh", "start-dev", "--import-realm", "--http-port", "${self.port}"])
+      .asService()
   }
 
   """The smoke probe's stdout — Keycloak's own boot log on failure.
-     Separate field so a failing realm can be debugged without
-     re-running the whole check."""
+     The poll budget (30 attempts × 2 s) must cover the server's
+     `timeout 60`; `-k 5` escapes a TERM-ignoring process."""
   probeLog: String! {
-    let boot = "rm -f /tmp/kc-dead; ( timeout 60 /opt/keycloak/bin/kc.sh start-dev --import-realm --http-port=\${KEYCLOAK_PORT} < /dev/null; touch /tmp/kc-dead ) & ok=0; for i in \$(seq 1 30); do if exec 3<>/dev/tcp/127.0.0.1/\${KEYCLOAK_PORT} && printf \"GET /realms/\${KEYCLOAK_REALM}/.well-known/openid-configuration HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q '200'; then ok=1; break; fi; [ -f /tmp/kc-dead ] && break; sleep 2; done; kill -TERM %1 2>/dev/null; wait %1 2>/dev/null; if [ \$ok = 1 ]; then exit 0; fi; echo \"realm \${KEYCLOAK_REALM} never answered\"; exit 1"
+    let boot = "rm -f /tmp/kc-dead; ( timeout -k 5 60 /opt/keycloak/bin/kc.sh start-dev --import-realm --http-port=\${KEYCLOAK_PORT} < /dev/null; touch /tmp/kc-dead ) & ok=0; for i in \$(seq 1 30); do if exec 3<>/dev/tcp/127.0.0.1/\${KEYCLOAK_PORT} && printf \"GET /realms/\${KEYCLOAK_REALM}/.well-known/openid-configuration HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q '200'; then ok=1; break; fi; [ -f /tmp/kc-dead ] && break; sleep 2; done; kill -TERM %1 2>/dev/null; wait %1 2>/dev/null; if [ \$ok = 1 ]; then exit 0; fi; echo \"realm \${KEYCLOAK_REALM} never answered — the Keycloak boot log above shows the import/boot error\"; exit 1"
     let plain = self.imported
       .withEnvVariable("KEYCLOAK_REALM", self.realmName)
       .withEnvVariable("KEYCLOAK_PORT", "${self.port}")
     if (self.realmDirectory == "") {
-      plain.withExec(["sh", "-c", "echo 'no realmDirectory set — nothing to smoke'"]).stdout
+      "no realmDirectory set — nothing to smoke"
     } else {
       plain.withExec(["bash", "-c", boot]).stdout
     }
