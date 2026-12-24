@@ -12,7 +12,7 @@
 [modules.rust]
 source = "./modules/rust"
 main = false
-check.skip = ["fmt", "clippy", "test", "deny"]
+check.skip = ["fmt", "clippy", "test", "deny", "fixAll"]
 
 [modules.cog]
 source = "./modules/cog"
@@ -25,7 +25,7 @@ main = false
 [modules.shfmt]
 source = "./modules/shfmt"
 main = false
-check.skip = ["fmt"]
+check.skip = ["fmt", "fix"]
 
 [modules.helm-unit]
 source = "./modules/helm-unit"
@@ -46,6 +46,12 @@ check.skip = ["build"]
 source = "./modules/keycloak"
 main = false
 check.skip = ["smoke"]
+
+# `dagger start Keycloak.start` needs a constructible default: the
+# settings path resolves to the module directory (no *.json at its
+# top level, so boot imports nothing — a bare server for exploring).
+[modules.keycloak.settings]
+realmImport = "modules/keycloak"
 
 [modules.vale]
 source = "./modules/vale"

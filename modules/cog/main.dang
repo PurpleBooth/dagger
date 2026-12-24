@@ -65,4 +65,25 @@ cog --version
       .sync
     null
   }
+
+  """Version bump for one mono-repo package — `cog bump
+     --package=<package> --auto`: cocogitto reads the commits touching
+     the package path since its latest package tag, writes the package
+     tag (<package>-v<version>) and appends the package changelog. The
+     repo's cog.toml defines the packages; the version commit stays
+     local until you push it."""
+  bump(package: String!): String! {
+    tool
+      .withExec(["cog", "bump", "--package=${package}", "--auto"])
+      .stdout
+  }
+
+  """Whole-repo bump — `cog bump --auto`: one tag per changed package
+     plus the global mono-repo tag, changelogs appended at the package
+     paths and the root."""
+  bumpAll: String! {
+    tool
+      .withExec(["cog", "bump", "--auto"])
+      .stdout
+  }
 }

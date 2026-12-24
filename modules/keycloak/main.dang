@@ -1,6 +1,5 @@
 """Keycloak as a service for OIDC integration tests."""
-type Keycloak {
-  let realmImport: Directory!
+type Keycloak {  let realmImport: Directory!
   image: String!
   realmName: String!
   adminUsername: String!
@@ -10,7 +9,8 @@ type Keycloak {
   new(
     """Directory with the realm import: its *.json files are mounted at
        /opt/keycloak/data/import and imported at boot (KC start-dev
-       --import-realm). For no import at all, pass an empty directory."""
+       --import-realm). dagger.toml settings supply the path for
+       `dagger start`; checks and bindings pass a real fixture."""
     realmImport: Directory!,
     """Pinned Keycloak image. The digest is the multi-arch index from the
        version tag, so it resolves per platform."""
@@ -54,6 +54,17 @@ type Keycloak {
     self.imported
       .withExec(["/opt/keycloak/bin/kc.sh", "start-dev", "--import-realm", "--http-port", "${self.port}"])
       .asService()
+  }
+
+  """`to` with Keycloak bound at `alias` and `urlVar` set to the bound
+     endpoint URL — the standard consumption path from
+     https://docs.dagger.io/reference/api/service: the engine starts
+     the service when the container needs it and stops it when the
+     last client releases it."""
+  bound(to: Container!, alias: String! = "keycloak", urlVar: String! = "KEYCLOAK_URL"): Container! {
+    to
+      .withServiceBinding(alias, self.start)
+      .withServiceEndpointVariable(urlVar, alias, "tcp-${self.port}", scheme: "http")
   }
 
   """The smoke probe's stdout — Keycloak's own boot log on failure.

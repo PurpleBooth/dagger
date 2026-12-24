@@ -1,0 +1,37 @@
+# Cocogitto configuration for the tools mono-repo (cocogitto 7.x):
+# every module under modules/ is a package with its own version, so a
+# release bumps only the modules a change touched — `cog bump --auto`
+# writes per-package tags (<package>-v<version>) plus one global tag
+# for the repo as a whole; `cog bump --package=rust --auto` releases a
+# single module. Consumers pin those tags in their dagger.toml.
+from_latest_tag = false
+ignore_merge_commits = true
+branch_whitelist = ["main"]
+tag_prefix = "v"
+generate_mono_repository_global_tag = true
+generate_mono_repository_package_tags = true
+monorepo_version_separator = "-"
+
+[monorepo.packages.rust]
+path = "modules/rust"
+
+[monorepo.packages.cog]
+path = "modules/cog"
+
+[monorepo.packages.gitleaks]
+path = "modules/gitleaks"
+
+[monorepo.packages.shfmt]
+path = "modules/shfmt"
+
+[monorepo.packages.helm-unit]
+path = "modules/helm-unit"
+
+[monorepo.packages.docker]
+path = "modules/docker"
+
+[monorepo.packages.keycloak]
+path = "modules/keycloak"
+
+[monorepo.packages.vale]
+path = "modules/vale"
