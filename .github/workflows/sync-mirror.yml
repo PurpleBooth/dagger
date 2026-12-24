@@ -1,0 +1,37 @@
+# The mirror exists only because dagger's module resolver needs a
+# go-gettable host: it discovers non-github repos via ?go-get=1 meta
+# tags, which commit.billie.codes does not serve, so workspaces install
+# from github.com/PurpleBooth/dagger and this repo is the read-only
+# image of the knot repository (the source of truth). This job pulls
+# the knot and force-updates the mirror so refs match exactly — the
+# knot never pulls from here, and a diverging mirror is a defect, not
+# a fork to reconcile.
+
+name: Sync mirror
+
+on:
+  schedule:
+    - cron: "37 4 * * *" # daily, off the hour
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Pull the knot, force-update the mirror
+        run: |
+          git remote add knot https://commit.billie.codes/did:plc:budm5i65xzjhahlb57v6t5yd
+          git fetch knot main --tags
+          git reset --hard knot/main
+          git push --force origin main
+          # --force moves existing tags to the knot's values but cannot
+          # delete a tag that vanished upstream; mirror-side tag deletion
+          # stays manual (they are release pins, rarely removed).
+          git push --force origin --tags
