@@ -224,13 +224,16 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     null
   }
 
-  """docker: a Dockerfile whose build fails must fail build; a working
-     one must pass. The bad fixture fails at a build step, the way a
-     broken Dockerfile actually dies — not on an exotic parse error.
-     """
+  """
+  docker: a Dockerfile whose build fails must fail build; a working
+  one must pass, and an empty dockerfile must skip. The bad fixture
+  fails at a build step, the way a broken Dockerfile actually dies —
+  not on an exotic parse error.
+  """
   dockerCheck: Void @check {
     assert(failure(docker(ws: fixture("testdata/docker/bad")).build) != "unexpected success", "docker build accepted a failing Dockerfile")
-    run(docker(ws: fixture("testdata/docker/good")).build)
+    run(docker(ws: fixture("testdata/docker/clean")).build)
+    run(docker(ws: fixture("testdata/docker/clean"), dockerfile: "").build)
     null
   }
 }

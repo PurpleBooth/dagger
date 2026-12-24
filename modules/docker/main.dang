@@ -13,7 +13,11 @@ type Docker {
 
   new(
     ws: Workspace!,
-    """Path to the Dockerfile relative to the workspace root — the conventional name at the root by default, or a subdirectory's Dockerfile for a nested build. Empty skips the build check (for workspaces that build no image); image then errors if used."""
+    """Path to the Dockerfile relative to the workspace root — the
+       conventional name at the root by default, or a subdirectory's
+       Dockerfile for a nested build. Empty skips the build check (for
+       workspaces that build no image); image raises a contract error
+       if used."""
     dockerfile: String! = "Dockerfile",
   ) {
     self.ws = ws
@@ -25,6 +29,9 @@ type Docker {
      Dockerfile. Build errors surface here, wherever the value is
      used."""
   image: Container! {
+    if (self.dockerfile == "") {
+      raise "docker.dockerfile is not set — set it to a Dockerfile path to enable image"
+    }
     self.ws.directory("/").dockerBuild(dockerfile: self.dockerfile)
   }
 

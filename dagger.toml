@@ -37,25 +37,15 @@ main = false
 [modules.helm-unit.settings]
 exclude = ["testdata"]
 
-[modules.keycloak]
-source = "./modules/keycloak"
-main = false
-
 [modules.docker]
 source = "./modules/docker"
 main = false
+check.skip = ["build"]
 
-# The build check runs only when a Dockerfile is configured; this repo
-# builds no image, so its row skips instead of failing on a missing
-# Dockerfile. Consumers point dockerfile at their build.
-[modules.docker.settings]
-dockerfile = ""
-
-# The module's smoke check boots a server only when a realm import is
-# configured; with no realm it skips, so the tools repo (which has none)
-# never pays for a Keycloak boot.
-[modules.keycloak.settings]
-realmDirectory = ""
+[modules.keycloak]
+source = "./modules/keycloak"
+main = false
+check.skip = ["smoke"]
 
 [modules.vale]
 source = "./modules/vale"
