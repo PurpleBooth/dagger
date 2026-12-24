@@ -11,13 +11,19 @@ knot mono-repo (this repo, source of truth)
 ├── modules/                     one directory per tool/technology; pure tool
 │   │                            surface, no test code in the interfaces
 │   ├── rust/                    Rust.fmt · Rust.clippy · Rust.test · Rust.deny
+│   │                            (plus Rust.fix-all, per-target clippy, leptos)
 │   ├── cog/                     Cog.check
 │   ├── gitleaks/                Gitleaks.scan
 │   ├── shfmt/                   Shfmt.fmt
-│   └── vale/                    Vale.md · Vale.rust-comments
+│   ├── vale/                    Vale.md · Vale.rust-comments
+│   ├── helm-unit/               HelmUnit.charts — one unittest per discovered chart
+│   ├── keycloak/                Keycloak.smoke — boot + realm import + discovery poll;
+│   │                            start (@up) brings the server up for real use
+│   └── docker/                  Docker.image (the built container) · Docker.build
+│                                (the CI gate; skips when no Dockerfile configured)
 ├── testdata/                    fixtures — one bad/ and one clean/ case per tool
 │                                (sources, commit messages, config templates)
-├── .dagger/modules/e2e/         the test runner: imports the five tools, asserts
+├── .dagger/modules/e2e/         the test runner: imports the eight tools, asserts
 │                                bad fails + clean passes (prettier's pattern)
 └── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch),
                                         then `dagger check` — the whole surface —
@@ -50,7 +56,7 @@ sequenceDiagram
     participant gh as consumer CI workflow
     participant eng as Dagger engine
     dev->>gh: push
-    gh->>eng: dagger check -m rust fmt · -m shfmt fmt · -m cog check · -m gitleaks scan · -m vale md · -m <glue> <consumer checks>
+    gh->>eng: dagger check -m rust fmt · -m keycloak smoke · … -m <glue> <consumer checks>
     eng->>eng: each module builds its own tool container from the workspace dir
     eng-->>gh: per-check pass/fail, each with its own cache chain
 ```
