@@ -19,9 +19,10 @@ target (wasm and friends, `dag://rust/targets`), and set
 """
 type Rust {
   """
-  The whole repository, build output included (a fresh CI checkout
-  has none; local runs upload your target/ — exclude it in your own
-  module if that hurts).
+  The whole repository, with whatever `exclude` names stripped (a
+  fresh CI checkout has no build output; local runs pass
+  exclude: ["target", "node_modules"] so their target/ is never
+  uploaded).
   """
   source: Directory!
 
@@ -69,8 +70,15 @@ type Rust {
     clippyTargetLib: Boolean! = false,
     leptosToolVersion: String! = "",
     port: Int! = 3000,
+    """
+    Top-level names to leave out of the source tree — build output
+    (target), node_modules and friends. Everything listed here skips
+    the workspace upload on every toolchain call; a fresh CI checkout
+    needs nothing, a laptop with a multi-GB target/ wants it.
+    """
+    exclude: [String!]! = [],
   ) {
-    self.source = ws.directory("/")
+    self.source = ws.directory("/", exclude: exclude)
     self.clippyTargets = clippyTargets
     self.clippyTargetFeatures = clippyTargetFeatures
     self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
@@ -248,10 +256,17 @@ cargo-deny --version
 
   """
   Leptos toolchain layer: rust base + wasm target + the pinned
-  cargo-leptos release, sidecar-verified.
+  cargo-leptos release, sidecar-verified. Ships brotli and zstd so
+  leptos asset pipelines (site precompression and friends) work out
+  of the box.
   """
   let leptosBase: Container! {
     base
+      .withExec(["apt-get", "update"])
+      .withExec([
+        "apt-get", "install", "-y", "--no-install-recommends",
+        "brotli", "zstd",
+      ])
       .withExec(["rustup", "target", "add", "wasm32-unknown-unknown"])
       .withExec(["bash", "-c", ```sh
 set -euxo pipefail
