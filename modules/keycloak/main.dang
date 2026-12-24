@@ -1,15 +1,17 @@
 """Keycloak as a service for OIDC integration tests."""
 type Keycloak {
-  let ws: Workspace!
+  let realmImport: Directory!
   image: String!
   realmName: String!
   adminUsername: String!
   adminPassword: String!
-  realmDirectory: String!
   port: Int!
 
   new(
-    ws: Workspace!,
+    """Directory with the realm import: its *.json files are mounted at
+       /opt/keycloak/data/import and imported at boot (KC start-dev
+       --import-realm). For no import at all, pass an empty directory."""
+    realmImport: Directory!,
     """Pinned Keycloak image. The digest is the multi-arch index from the
        version tag, so it resolves per platform."""
     image: String! = "quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4",
@@ -19,26 +21,20 @@ type Keycloak {
     """Plain-text on purpose: this module is for throwaway test realms,
        never for a realm you care about."""
     adminPassword: String! = "admin",
-    """Path in the workspace to a realm import directory (its *.json files
-       are mounted at /opt/keycloak/data/import). Empty = no import; the
-       smoke check then skips instead of booting the server."""
-    realmDirectory: String! = "",
     """Container port Keycloak listens on (wired through --http-port;
        what the smoke probe and service bindings use)."""
     port: Int! = 8080,
   ) {
-    self.ws = ws
+    self.realmImport = realmImport
     self.image = image
     self.realmName = realmName
     self.adminUsername = adminUsername
     self.adminPassword = adminPassword
-    self.realmDirectory = realmDirectory
     self.port = port
     self
   }
 
-  """Keycloak with the realm import mounted when configured — the value
-     behind start."""
+  """Keycloak with the realm import mounted — the value behind start."""
   let imported: Container! {
     let plain = container
       .from(self.image)
@@ -50,11 +46,7 @@ type Keycloak {
       .withEnvVariable("KC_BOOTSTRAP_ADMIN_USERNAME", self.adminUsername)
       .withEnvVariable("KC_BOOTSTRAP_ADMIN_PASSWORD", self.adminPassword)
       .withExposedPort(self.port)
-    if (self.realmDirectory == "") {
-      plain
-    } else {
-      plain.withMountedDirectory("/opt/keycloak/data/import", self.ws.directory(self.realmDirectory))
-    }
+      .withMountedDirectory("/opt/keycloak/data/import", self.realmImport)
   }
 
   """The long-lived Keycloak service — `dagger start` brings it up."""
@@ -69,22 +61,22 @@ type Keycloak {
      `timeout 60`; `-k 5` escapes a TERM-ignoring process."""
   probeLog: String! {
     let boot = "rm -f /tmp/kc-dead; ( timeout -k 5 60 /opt/keycloak/bin/kc.sh start-dev --import-realm --http-port=\${KEYCLOAK_PORT} < /dev/null; touch /tmp/kc-dead ) & ok=0; for i in \$(seq 1 30); do if exec 3<>/dev/tcp/127.0.0.1/\${KEYCLOAK_PORT} && printf \"GET /realms/\${KEYCLOAK_REALM}/.well-known/openid-configuration HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n\" >&3 && head -1 <&3 | grep -q '200'; then ok=1; break; fi; [ -f /tmp/kc-dead ] && break; sleep 2; done; kill -TERM %1 2>/dev/null; wait %1 2>/dev/null; if [ \$ok = 1 ]; then exit 0; fi; echo \"realm \${KEYCLOAK_REALM} never answered — the Keycloak boot log above shows the import/boot error\"; exit 1"
-    let plain = self.imported
+    container
+      .from(self.image)
+      .withEnvVariable("JAVA_OPTS_APPEND", "-Xmx320m -XX:MaxMetaspaceSize=160m")
+      .withEnvVariable("KC_BOOTSTRAP_ADMIN_USERNAME", self.adminUsername)
+      .withEnvVariable("KC_BOOTSTRAP_ADMIN_PASSWORD", self.adminPassword)
       .withEnvVariable("KEYCLOAK_REALM", self.realmName)
       .withEnvVariable("KEYCLOAK_PORT", "${self.port}")
-    if (self.realmDirectory == "") {
-      "no realmDirectory set — nothing to smoke"
-    } else {
-      plain.withExec(["bash", "-c", boot]).stdout
-    }
+      .withMountedDirectory("/opt/keycloak/data/import", self.realmImport)
+      .withExec(["bash", "-c", boot]).stdout
   }
 
-  """Boots Keycloak in the probe container itself (importing the realm
-     when configured), polls the realm discovery document over a raw
-     /dev/tcp connection — the image has no curl — and surfaces
-     Keycloak's own log through probeLog, so a broken import or a crash
-     at boot shows its cause instead of a bare timeout. Skips when no
-     realm is configured."""
+  """Boots Keycloak in the probe container itself (importing the realm),
+     polls the realm discovery document over a raw /dev/tcp connection —
+     the image has no curl — and surfaces Keycloak's own log through
+     probeLog, so a broken import or a crash at boot shows its cause
+     instead of a bare timeout."""
   smoke: Void @check {
     self.probeLog
     null
