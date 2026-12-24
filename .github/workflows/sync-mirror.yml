@@ -38,3 +38,55 @@ jobs:
           # delete a tag that vanished upstream; mirror-side tag deletion
           # stays manual (they are release pins, rarely removed).
           git push --force origin --tags
+
+  # ADR 0004: the knot has no runner, so module selftests gate the
+  # mirror, post-sync. Each module's `selftest` is an executable
+  # contract — inline fixtures that must fail, clean sources that
+  # must pass — run against the code this very sync just published.
+  # The workspace wiring mirrors what a consumer does: install the
+  # module, wire the dang scope, generate, check.
+  tests:
+    name: module selftests
+    runs-on: ubuntu-24.04
+    needs: sync
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install the pinned Dagger CLI
+        env:
+          DAGGER_VERSION: "1.0.0-beta.33"
+          DAGGER_SHA256_AMD64: "cfc054d6c52844f5a7baff000f931d6c36be396299fda5fac6046d13f12a0b58"
+          DAGGER_SHA256_ARM64: "a5349963c24cb7ffba50b24b265cd4d0276e118eec887b5f02807792175bbdea"
+        run: |
+          case "$(uname -m)" in
+            x86_64) goarch=amd64; sha="${DAGGER_SHA256_AMD64}" ;;
+            aarch64) goarch=arm64; sha="${DAGGER_SHA256_ARM64}" ;;
+            *) echo "unsupported runner architecture: $(uname -m)"; exit 1 ;;
+          esac
+          curl -sfL "https://dl.dagger.io/dagger/releases/${DAGGER_VERSION}/dagger_v${DAGGER_VERSION}_linux_${goarch}.tar.gz" -o /tmp/dagger.tar.gz
+          echo "${sha}  /tmp/dagger.tar.gz" | sha256sum -c -
+          mkdir -p /tmp/daggerx
+          tar -xzf /tmp/dagger.tar.gz -C /tmp/daggerx
+          install -m 0755 /tmp/daggerx/dagger /usr/local/bin/dagger
+          rm -rf /tmp/dagger.tar.gz /tmp/daggerx
+          dagger version
+
+      - name: Generate the workspace
+        run: dagger generate -y
+
+      - name: shfmt selftest
+        run: dagger check -m shfmt --progress plain selftest
+
+      - name: cog selftest
+        run: dagger check -m cog --progress plain selftest
+
+      - name: gitleaks selftest
+        run: dagger check -m gitleaks --progress plain selftest
+
+      - name: vale selftest
+        run: dagger check -m vale --progress plain selftest
+
+      - name: rust selftest
+        run: dagger check -m rust --progress plain selftest

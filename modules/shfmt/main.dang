@@ -28,4 +28,27 @@ type Shfmt {
       .sync
     null
   }
+
+  """
+  Executable contract: shfmt must flag a deliberately misformatted
+  script and accept its own reformatted output. No repo source is
+  involved: `dagger check -m shfmt selftest`.
+  """
+  selftest: Void @check {
+    container
+      .from("mvdan/shfmt:v3.15.0-alpine")
+      .withExec(["sh", "-c", ```sh
+set -e
+mkdir -p /tmp/fx
+cd /tmp/fx
+printf 'if [ true ];then echo hi; fi\n' > bad.sh
+[ -n "$(shfmt -d bad.sh 2>&1)" ] || { echo shfmt-accepted-unformatted; exit 1; }
+cp bad.sh ok.sh
+shfmt -w ok.sh
+[ -z "$(shfmt -d ok.sh 2>&1)" ] || { echo shfmt-rejected-own-format; exit 1; }
+echo shfmt-selftest-ok
+```])
+      .sync
+    null
+  }
 }

@@ -1,0 +1,170 @@
+"""
+Vale prose lint — markdown and extracted Rust comments, scoped by
+the repo's own `.vale.ini` (StylesPath, rule sets, alert level all
+live there; this module only drives the binary).
+
+Two checks:
+
+- `md` runs vale over the markdown files listed in `.vale/paths`
+  (one path per line, workspace-root relative) or, when that file is
+  absent, over every tracked `*.md` (git ls-files, so .gitignore
+  applies).
+- `rust-comments` extracts `//`, `///` and `//!` comments from every
+  tracked `*.rs` file into paragraph text and runs vale over the
+  result — sentence-level rules see the joined paragraphs, output
+  addresses the real file names. Skips silently in repos without
+  Rust sources.
+
+Scopes are repo-owned on purpose: a mono-repo-wide default lints
+changelogs, vendored style READMEs and everything else you never
+asked to gate.
+"""
+type Vale {
+  """
+  The repository to lint, .vale.ini and styles included, .git kept
+  for the tracked-file scoping.
+  """
+  source: Directory!
+
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  """
+  vale 3.26.0 install layer on debian-slim: pinned release asset,
+  sha256-verified. git comes along for the tracked-file scoping.
+  """
+  let install: String! {
+    ```sh
+set -euxo pipefail
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl git
+rm -rf /var/lib/apt/lists/*
+case $(uname -m) in
+  x86_64) asset=vale_3.26.0_Linux_64-bit.tar.gz; want=22aa69a556558e4a9dfc63c17030777383d8d3c48dcdfad655fa98e839d666ed ;;
+  aarch64) asset=vale_3.26.0_Linux_arm64.tar.gz; want=3154179f4611140c9af54a8b3bc6a90bc02b73fe6c1f635369604dde0490406d ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+curl -sfL --retry 3 --retry-all-errors https://github.com/errata-ai/vale/releases/download/v3.26.0/$asset -o /tmp/vale.asset
+got=$(sha256sum /tmp/vale.asset)
+test "$(echo "$got" | cut -d' ' -f1)" = "$want"
+mkdir -p /tmp/valex
+tar -xzf /tmp/vale.asset -C /tmp/valex
+install -m 0755 /tmp/valex/vale /usr/local/bin/vale
+rm -rf /tmp/vale.asset /tmp/valex
+vale --version
+```
+  }
+
+  """
+  The check container: tool + the repo at /src.
+  """
+  let tool: Container! {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", install])
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+  }
+
+  """
+  Rust-comment extraction: strip comment markers, join consecutive
+  comment lines into paragraphs (headings and bullets start their
+  own; paragraphs close with a period — comment fragments rarely end
+  with one), so sentence-level vale rules see sentences, not lines.
+
+  Emits the awk program as a file — `awk -f $tmp/extract.awk IN > OUT`
+  — because a fence-joined `awk 'prog'` plus a separate file argument
+  line leaves awk without input and executes the file as a command.
+  """
+  let extractAwk: String! {
+    ```awk
+cat > $tmp/extract.awk <<'AWK'
+function flush(){if(buf!=""){if(buf !~ /[.!?:]$/)buf=buf ".";print buf;print "";buf=""}} /^[[:space:]]*\/\/[!\/]?/ {line=$0; sub(/^[[:space:]]*\/\/[!\/]?[[:space:]]?/,"",line); if(line ~ /^[[:space:]]*(#|[[:space:]]*-)[[:space:]]/){flush();print line ".";print "";next} buf=buf (buf==""?"":" ") line; next} {flush()} END{flush()}
+AWK
+```
+  }
+
+  """
+  Vale over the markdown scope: .vale/paths when present, else every
+  tracked *.md.
+  """
+  md: Void @check {
+    tool
+      .withExec(["bash", "-c", ```sh
+if [ -f .vale/paths ]; then paths=$(cat .vale/paths); else paths=$(git ls-files '*.md'); fi
+vale $paths
+```])
+      .sync
+    null
+  }
+
+  """
+  Vale over the extracted Rust comments of every tracked *.rs file.
+  Skips silently when the repo has no Rust sources.
+  """
+  rustComments: Void @check {
+    tool
+      .withExec(["bash", "-c", (```sh
+set -e
+status=0
+tmp=$(mktemp -d)
+mkdir -p $tmp/comments
+``` + "\n" + extractAwk + "\n" + ```sh
+while IFS= read -r f; do
+  out=$tmp/comments/$f.md
+  mkdir -p $(dirname $out)
+  awk -f $tmp/extract.awk "$f" > "$out"
+done < <(git ls-files '*.rs')
+if [ -n "$(ls -A $tmp/comments)" ]; then
+  vale --config .vale.ini $tmp/comments || status=1
+fi
+exit $status
+```)])
+      .sync
+    null
+  }
+
+  """
+  Executable contract: a fixture repo with a minimal style proves
+  vale flags a banned word in markdown and in extracted Rust
+  comments, and passes clean ones. `dagger check -m vale selftest`.
+  """
+  selftest: Void @check {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", (```sh
+set -e
+``` + "\n" + install + "\n" + ```sh
+mkdir -p /tmp/fx/.vale/styles/Ban
+cd /tmp/fx
+printf 'extends: existence\nlevel: error\nmessage: banned word\ntokens:\n  - foobar\n' > .vale/styles/Ban/Exists.yml
+printf 'MinAlertLevel = error\nStylesPath = .vale/styles\n\n[*.md]\nBasedOnStyles = Ban\n' > .vale.ini
+printf 'a foobar b\n' > bad.md
+printf 'clean text here\n' > good.md
+if vale bad.md >/dev/null 2>&1; then echo vale-missed-banned-word; exit 1; fi
+vale good.md >/dev/null 2>&1 || { echo vale-flagged-clean-markdown; exit 1; }
+mkdir -p rust/src
+printf '/// a foobar note\nfn main(){}\n' > rust/src/lib.rs
+git init -q
+git config user.email t@t.invalid
+git config user.name t
+git add -A
+git commit -qm x
+tmp=$(mktemp -d)
+mkdir -p $tmp/comments
+``` + "\n" + extractAwk + "\n" + ```sh
+awk -f $tmp/extract.awk rust/src/lib.rs > $tmp/comments/lib.rs.md
+if vale --config .vale.ini $tmp/comments/lib.rs.md >/dev/null 2>&1; then echo vale-missed-banned-rust-comment; exit 1; fi
+printf '/// a clean note\nfn main(){}\n' > rust/src/lib.rs
+git add -A
+git commit -qm y
+awk -f $tmp/extract.awk rust/src/lib.rs > $tmp/comments/lib.rs.md
+vale --config .vale.ini $tmp/comments/lib.rs.md >/dev/null 2>&1 || { echo vale-flagged-clean-rust-comment; exit 1; }
+echo vale-selftest-ok
+```)])
+      .sync
+    null
+  }
+}

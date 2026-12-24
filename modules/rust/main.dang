@@ -1,0 +1,160 @@
+"""
+Rust CI checks — fmt, clippy, test and cargo-deny — over the whole
+workspace. Semantics match the gates this module was extracted from:
+`cargo fmt --all --check`, `cargo clippy --workspace --all-targets
+-- -D warnings`, `cargo test --workspace` and `cargo deny --workspace
+check --hide-inclusion-graph` (the repo's own deny.toml applies).
+
+The toolchain base floats within the rust major release on purpose —
+a floating image catches stable drift in every run instead of once a
+week. Cargo caches live in engine cache volumes named `rust-cargo-*`
+so every consumer shares warm dependency and target layers; point
+your own rust builds at the same volumes to join the warmth.
+"""
+type Rust {
+  """
+  The whole repository, build output included (a fresh CI checkout
+  has none; local runs upload your target/ — exclude it in your own
+  module if that hurts).
+  """
+  source: Directory!
+
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  """
+  Shared toolchain base: rust:1-trixie, git/curl/unzip, warm cargo
+  caches, source at /src.
+  """
+  let base: Container! {
+    container
+      .from("rust:1-trixie")
+      .withExec(["bash", "-c", ```sh
+apt-get update
+apt-get install -y --no-install-recommends git curl unzip ca-certificates
+rm -rf /var/lib/apt/lists/*
+```])
+      .withEnvVariable("CARGO_TERM_COLOR", "always")
+      .withEnvVariable("CARGO_NET_RETRY", "5")
+      .withMountedCache("/usr/local/cargo/registry", cacheVolume("rust-cargo-registry"))
+      .withMountedCache("/usr/local/cargo/git", cacheVolume("rust-cargo-git"))
+      .withMountedCache("/src/target", cacheVolume("rust-cargo-target"))
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+      .withEnvVariable("CARGO_TARGET_DIR", "/src/target")
+  }
+
+  """
+  cargo-deny install layer: pinned release asset, sha256-verified,
+  unpacked onto the base. Kept as its own layer so the big apt layer
+  above stays shared with the plain checks.
+  """
+  let denyTool: Container! {
+    base
+      .withExec(["bash", "-c", ```sh
+set -euxo pipefail
+case $(uname -m) in
+  x86_64) triple=x86_64-unknown-linux-musl; want=9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f ;;
+  aarch64) triple=aarch64-unknown-linux-musl; want=995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+curl -sfL --retry 3 --retry-all-errors https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-$triple.tar.gz -o /tmp/cargo-deny.asset
+got=$(sha256sum /tmp/cargo-deny.asset)
+test "$(echo "$got" | cut -d' ' -f1)" = "$want"
+mkdir -p /tmp/cargo-denyx
+tar -xzf /tmp/cargo-deny.asset -C /tmp/cargo-denyx
+install -m 0755 /tmp/cargo-denyx/cargo-deny-0.20.2-$triple/cargo-deny /usr/local/bin/cargo-deny
+rm -rf /tmp/cargo-deny.asset /tmp/cargo-denyx
+cargo-deny --version
+```])
+  }
+
+  """
+  cargo fmt --all --check over the workspace.
+  """
+  fmt: Void @check {
+    base
+      .withExec(["cargo", "fmt", "--all", "--check"])
+      .sync
+    null
+  }
+
+  """
+  Native clippy with -D warnings.
+  """
+  clippy: Void @check {
+    base
+      .withExec(["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
+      .sync
+    null
+  }
+
+  """
+  Native test suite.
+  """
+  test: Void @check {
+    base
+      .withExec(["cargo", "test", "--workspace"])
+      .sync
+    null
+  }
+
+  """
+  RustSec advisories + licence allowlist via cargo-deny; the repo's
+  own deny.toml scopes it.
+  """
+  deny: Void @check {
+    denyTool
+      .withExec(["cargo", "deny", "--workspace", "check", "--hide-inclusion-graph"])
+      .sync
+    null
+  }
+
+  """
+  Executable contract: tiny inline crates prove fmt, test and clippy
+  reject violations and accept clean sources. No repo source is
+  involved, so any workspace can run it:
+  `dagger check -m rust selftest`.
+  """
+  selftest: Void @check {
+    container
+      .from("rust:1-trixie")
+      .withExec(["bash", "-c", ```sh
+set -e
+# rust:1-trixie ships without the rustfmt/clippy components; the
+# checks below need both.
+rustup component add rustfmt clippy >/dev/null
+mkdir -p /tmp/fmt /tmp/tst /tmp/clip
+
+cd /tmp/fmt
+printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
+mkdir -p src
+printf 'fn main(){let x=1;println!("{}",x);}\n' > src/main.rs
+if cargo fmt --all --check >/dev/null 2>&1; then echo fmt-accepted-misformatted; exit 1; fi
+cargo fmt --all
+cargo fmt --all --check >/dev/null 2>&1 || { echo fmt-rejected-formatted; exit 1; }
+
+cd /tmp/tst
+printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
+mkdir -p src
+printf 'fn main(){}\n#[test]\nfn t(){assert_eq!(1+1,2);}\n' > src/main.rs
+cargo test --workspace >/dev/null 2>&1 || { echo test-failed-clean-suite; exit 1; }
+printf 'fn main(){}\n#[test]\nfn t(){assert_eq!(1+1,3);}\n' > src/main.rs
+if cargo test --workspace >/dev/null 2>&1; then echo test-accepted-failing-suite; exit 1; fi
+
+cd /tmp/clip
+printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
+mkdir -p src
+printf 'fn main(){let x=5;if x==true{}}\n' > src/main.rs
+if cargo clippy --workspace --all-targets -- -D warnings >/dev/null 2>&1; then echo clippy-accepted-lint-violation; exit 1; fi
+printf 'fn main(){let x=true;if x{}}\n' > src/main.rs
+cargo clippy --workspace --all-targets -- -D warnings >/dev/null 2>&1 || { echo clippy-rejected-clean; exit 1; }
+
+echo rust-selftest-ok
+```])
+      .sync
+    null
+  }
+}

@@ -1,0 +1,106 @@
+"""
+Conventional-commit check — cocogitto's `cog check
+--ignore-merge-commits` over the full git history. The workspace's
+.git is part of the mounted source, so the checkout depth on your CI
+runner decides the range: fetch-depth: 0 for the full-history gate,
+a shallow clone for a tip-only lint.
+
+Merge commits are skipped on purpose: their default messages are not
+conventional and carry no intent.
+"""
+type Cog {
+  """
+  The repository to check, .git included — the history IS the input.
+  """
+  source: Directory!
+
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  """
+  cocogitto 7.0.0 install layer on debian-slim: pinned release
+  asset, sha256-verified.
+  """
+  let install: String! {
+    ```sh
+set -euxo pipefail
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl git
+rm -rf /var/lib/apt/lists/*
+case $(uname -m) in
+  x86_64) asset=cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz; nested=x86_64-unknown-linux-musl/cog; want=e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb ;;
+  aarch64) asset=cocogitto-7.0.0-aarch64-unknown-linux-gnu.tar.gz; nested=aarch64-unknown-linux-gnu/cog; want=379949f50c4f8245ef9532913e83f351c048b55e40ebd52ed8a850642c07a753 ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+curl -sfL --retry 3 --retry-all-errors https://github.com/cocogitto/cocogitto/releases/download/7.0.0/$asset -o /tmp/cog.asset
+got=$(sha256sum /tmp/cog.asset)
+test "$(echo "$got" | cut -d' ' -f1)" = "$want"
+mkdir -p /tmp/cogx
+tar -xzf /tmp/cog.asset -C /tmp/cogx
+install -m 0755 /tmp/cogx/$nested /usr/local/bin/cog
+rm -rf /tmp/cog.asset /tmp/cogx
+cog --version
+```
+  }
+
+  """
+  The check container: tool + the repo at /src.
+  """
+  let tool: Container! {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", install])
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+  }
+
+  """
+  cog check over the mounted history.
+  """
+  check: Void @check {
+    tool
+      .withExec(["cog", "check", "--ignore-merge-commits"])
+      .sync
+    null
+  }
+
+  """
+  Executable contract: a fixture repo with one non-conventional
+  commit must fail, one with a conventional commit added must pass.
+  `dagger check -m cog selftest`.
+  """
+  selftest: Void @check {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", (```sh
+set -e
+``` + "\n" + install + "\n" + ```sh
+mkdir -p /tmp/fx /tmp/fx2
+# Repo A: the tip commit is non-conventional — cog must reject it.
+cd /tmp/fx
+git init -q
+git config user.email t@t.invalid
+git config user.name t
+echo a > a
+git add a
+git commit -qm bad-message
+if cog check --ignore-merge-commits >/dev/null 2>&1; then echo cog-accepted-non-conventional; exit 1; fi
+# Repo B: every commit conventional — cog must accept it. A separate
+# repo because cog check audits the whole history: keeping the bad
+# commit around would fail the clean case.
+cd /tmp/fx2
+git init -q
+git config user.email t@t.invalid
+git config user.name t
+echo b > b
+git add b
+git commit -qm 'feat: add b'
+cog check --ignore-merge-commits >/dev/null 2>&1 || { echo cog-rejected-conventional; exit 1; }
+echo cog-selftest-ok
+```)])
+      .sync
+    null
+  }
+}

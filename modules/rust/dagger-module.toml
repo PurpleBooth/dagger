@@ -1,4 +1,4 @@
-name = "leaflog-ci"
+name = "rust"
 engineVersion = "v1.0.0-beta.33"
 
 [runtime]
