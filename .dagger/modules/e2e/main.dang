@@ -210,4 +210,17 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     run(mixed.charts.get("notested").unittest)
     null
   }
+
+  """
+  keycloak: a good realm must boot, import and answer its discovery
+  document; a malformed realm must fail the smoke. The repo itself has
+  no realm configured, so the in-repo smoke row is the documented skip.
+  """
+  keycloakCheck: Void @check {
+    let good = keycloak(ws: fixture("testdata/keycloak/good"), realmName: "smoke", realmDirectory: "realm")
+    run(good.smoke)
+    let bad = keycloak(ws: fixture("testdata/keycloak/bad"), realmName: "smoke", realmDirectory: "realm")
+    assert(failure(bad.smoke) != "unexpected success", "keycloak smoke accepted a malformed realm")
+    null
+  }
 }

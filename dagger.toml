@@ -34,8 +34,21 @@ main = false
 # Collection rows cannot be check.skip-ped (skip only reaches
 # main-type checks), so the fixtures are pruned from discovery
 # instead — same knob a consumer uses to skip vendored charts.
+# Collection rows cannot be check.skip-ped (skip only reaches
+# main-type checks), so the fixtures are pruned from discovery
+# instead — same knob a consumer uses to skip vendored charts.
 [modules.helm-unit.settings]
 exclude = ["testdata"]
+
+[modules.keycloak]
+source = "./modules/keycloak"
+main = false
+
+# The module's smoke check boots a server only when a realm import is
+# configured; with no realm it skips, so the tools repo (which has none)
+# never pays for a Keycloak boot.
+[modules.keycloak.settings]
+realmDirectory = ""
 
 [modules.vale]
 source = "./modules/vale"
