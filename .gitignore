@@ -1,1 +1,7 @@
-.dagger/
+# The e2e test module lives under .dagger/modules on purpose
+# (prettier's layout) and is tracked; the rest of .dagger is
+# generated material.
+.dagger/*
+!.dagger/modules
+.dagger/modules/*
+!.dagger/modules/e2e

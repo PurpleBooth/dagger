@@ -19,7 +19,7 @@ Repo-wide tags. A tag cuts the whole `modules/` tree; consumers pin
 
 - One number to cut, one place to look up what a pin resolved to.
 - Modules evolve together: a leaflog-shaped removal (v0.3.0) and a
-  selftest addition land in the same release. If a tool module
+  check addition land in the same release. If a tool module
   churns while another stays stable, the unaffected consumer never
   notices — it stays on its old pin until it chooses to move.
 - Revisit when independent consumers make one module's churn block

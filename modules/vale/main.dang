@@ -126,45 +126,4 @@ exit $status
     null
   }
 
-  """
-  Executable contract: a fixture repo with a minimal style proves
-  vale flags a banned word in markdown and in extracted Rust
-  comments, and passes clean ones. `dagger check -m vale selftest`.
-  """
-  selftest: Void @check {
-    container
-      .from("debian:bookworm-slim")
-      .withExec(["bash", "-c", (```sh
-set -e
-``` + "\n" + install + "\n" + ```sh
-mkdir -p /tmp/fx/.vale/styles/Ban
-cd /tmp/fx
-printf 'extends: existence\nlevel: error\nmessage: banned word\ntokens:\n  - foobar\n' > .vale/styles/Ban/Exists.yml
-printf 'MinAlertLevel = error\nStylesPath = .vale/styles\n\n[*.md]\nBasedOnStyles = Ban\n' > .vale.ini
-printf 'a foobar b\n' > bad.md
-printf 'clean text here\n' > good.md
-if vale bad.md >/dev/null 2>&1; then echo vale-missed-banned-word; exit 1; fi
-vale good.md >/dev/null 2>&1 || { echo vale-flagged-clean-markdown; exit 1; }
-mkdir -p rust/src
-printf '/// a foobar note\nfn main(){}\n' > rust/src/lib.rs
-git init -q
-git config user.email t@t.invalid
-git config user.name t
-git add -A
-git commit -qm x
-tmp=$(mktemp -d)
-mkdir -p $tmp/comments
-``` + "\n" + extractAwk + "\n" + ```sh
-awk -f $tmp/extract.awk rust/src/lib.rs > $tmp/comments/lib.rs.md
-if vale --config .vale.ini $tmp/comments/lib.rs.md >/dev/null 2>&1; then echo vale-missed-banned-rust-comment; exit 1; fi
-printf '/// a clean note\nfn main(){}\n' > rust/src/lib.rs
-git add -A
-git commit -qm y
-awk -f $tmp/extract.awk rust/src/lib.rs > $tmp/comments/lib.rs.md
-vale --config .vale.ini $tmp/comments/lib.rs.md >/dev/null 2>&1 || { echo vale-flagged-clean-rust-comment; exit 1; }
-echo vale-selftest-ok
-```)])
-      .sync
-    null
-  }
 }

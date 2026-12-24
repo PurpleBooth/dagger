@@ -64,44 +64,4 @@ gitleaks version
       .sync
     null
   }
-
-  """
-  Executable contract: a fixture repo holding the canonical example
-  AWS key must fail, a clean repo must pass — in git mode, like the
-  real check. `dagger check -m gitleaks selftest`.
-  """
-  selftest: Void @check {
-    container
-      .from("debian:bookworm-slim")
-      .withExec(["bash", "-c", (```sh
-set -e
-``` + "\n" + install + "\n" + ```sh
-mkdir -p /tmp/dirty /tmp/clean
-# A random key, not the documentation example: gitleaks ships
-# example tokens (AKIAIOSFODNN7EXAMPLE, ghp_01234…) on its default
-# allowlist, so a fixture must use something not in every tutorial.
-# dd|base64 bounds the read; `tr < /dev/urandom | head` would leave
-# tr SIGPIPEd and set -e would abort on the assignment's exit code.
-key=AKIA$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -dc 'A-Z0-9' | cut -c1-16)
-cd /tmp/dirty
-git init -q
-git config user.email t@t.invalid
-git config user.name t
-echo "aws_key = $key" > config.toml
-git add config.toml
-git commit -qm add
-if gitleaks git --verbose --redact . >/dev/null 2>&1; then echo gitleaks-missed-known-key; exit 1; fi
-cd /tmp/clean
-git init -q
-git config user.email t@t.invalid
-git config user.name t
-echo safe=1 > config.toml
-git add config.toml
-git commit -qm add
-gitleaks git --verbose --redact . >/dev/null 2>&1 || { echo gitleaks-flagged-clean-repo; exit 1; }
-echo gitleaks-selftest-ok
-```)])
-      .sync
-    null
-  }
 }

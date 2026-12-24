@@ -65,42 +65,4 @@ cog --version
       .sync
     null
   }
-
-  """
-  Executable contract: a fixture repo with one non-conventional
-  commit must fail, one with a conventional commit added must pass.
-  `dagger check -m cog selftest`.
-  """
-  selftest: Void @check {
-    container
-      .from("debian:bookworm-slim")
-      .withExec(["bash", "-c", (```sh
-set -e
-``` + "\n" + install + "\n" + ```sh
-mkdir -p /tmp/fx /tmp/fx2
-# Repo A: the tip commit is non-conventional — cog must reject it.
-cd /tmp/fx
-git init -q
-git config user.email t@t.invalid
-git config user.name t
-echo a > a
-git add a
-git commit -qm bad-message
-if cog check --ignore-merge-commits >/dev/null 2>&1; then echo cog-accepted-non-conventional; exit 1; fi
-# Repo B: every commit conventional — cog must accept it. A separate
-# repo because cog check audits the whole history: keeping the bad
-# commit around would fail the clean case.
-cd /tmp/fx2
-git init -q
-git config user.email t@t.invalid
-git config user.name t
-echo b > b
-git add b
-git commit -qm 'feat: add b'
-cog check --ignore-merge-commits >/dev/null 2>&1 || { echo cog-rejected-conventional; exit 1; }
-echo cog-selftest-ok
-```)])
-      .sync
-    null
-  }
 }

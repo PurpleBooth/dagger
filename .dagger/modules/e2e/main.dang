@@ -1,0 +1,181 @@
+"""
+End-to-end tests for the tool modules, following dagger/prettier's
+test pattern: checked-in fixtures under `testdata/` are the test
+data, this module is the test runner, and every assertion lives
+outside the tool modules' interfaces — they stay pure tool surface.
+
+One @check per module (`shfmtCheck`, `cogCheck`, ...): the bad
+fixture must fail the check, the clean one must pass. Negative
+assertions use the prettier helpers: `run` drives a check and raises
+on failure, `failure` runs a check that must fail and hands back the
+error message. Wrap it in `assert`: a discarded message would hide a
+regression that turns a must-fail into a pass.
+
+Fixtures that need a git history (cog, gitleaks, vale — their checks
+read the tracked tree or the commits) get one at runtime from
+`gitFixture`/`gitleaksDirty`, with the commit message read from the
+fixture's own `message.txt`, so the data stays in `testdata/`.
+"""
+type E2e {
+  """
+  This repository — the fixtures live under testdata/.
+  """
+  source: Directory!
+
+  new(ws: Workspace!) {
+    self.source = ws.directory("/")
+    self
+  }
+
+  let assert(condition: Boolean!, message: String!): Void {
+    if (condition == false) { raise message }
+    null
+  }
+
+  """
+  Run a check, raising its failure. A check called through a
+  dependency comes back as a Check that has not run.
+  """
+  let run(check: Check!): Void {
+    # Check.error is not null for a passing check when read from Dang,
+    # so ask pass first and read the message only on failure.
+    if (check.pass == false) {
+      raise check.error.message ?? "check failed"
+    }
+    null
+  }
+
+  """
+  The failure message of a check that should fail.
+  """
+  let failure(check: Check!): String! {
+    { run(check); "unexpected success" } rescue {
+      err: Error! => err.message
+    }
+  }
+
+  """
+  A fixture directory as a tool-module workspace.
+  """
+  let fixture(path: String!): Workspace! {
+    source.directory(path).asWorkspace
+  }
+
+  """
+  A git history over a prepared container: the whole tree it carries
+  at /src is committed with the message from the fixture's
+  message.txt, so the fixture owns its commit message like it owns
+  everything else.
+  """
+  let gitRepo(base: Container!): Directory! {
+    base
+      .withWorkdir("/src")
+      .withExec(["sh", "-c", ```sh
+git init -q
+git config user.email t@t.invalid
+git config user.name t
+git add -A
+git commit -qF message.txt
+```])
+      .directory("/src")
+  }
+
+  """
+  A fixture directory with a git history over it.
+  """
+  let gitFixture(path: String!): Directory! {
+    gitRepo(
+      container
+        .from("alpine:3.21")
+        .withExec(["apk", "add", "--no-cache", "git"])
+        .withDirectory("/src", source.directory(path)),
+    )
+  }
+
+  """
+  shfmt: the misformatted script must fail fmt, the formatted one
+  must pass.
+  """
+  shfmtCheck: Void @check {
+    assert(failure(shfmt(ws: fixture("testdata/shfmt/bad")).fmt) != "unexpected success", "shfmt accepted a misformatted script")
+    run(shfmt(ws: fixture("testdata/shfmt/clean")).fmt)
+    null
+  }
+
+  """
+  cog: the non-conventional tip commit must fail check, the
+  conventional history must pass. Two separate fixture repos — cog
+  audits the whole history, so one repo cannot hold both cases.
+  """
+  cogCheck: Void @check {
+    assert(failure(cog(ws: gitFixture("testdata/cog/bad").asWorkspace).check) != "unexpected success", "cog accepted a non-conventional history")
+    run(cog(ws: gitFixture("testdata/cog/clean").asWorkspace).check)
+    null
+  }
+
+  """
+  gitleaks: a committed access key must be caught, a clean repo must
+  pass. The key is generated in the container and substituted into
+  the fixture's config.toml.tmpl: gitleaks allowlists the
+  documentation example tokens, so the fixture must not carry a
+  real-shaped token in this repo either.
+  """
+  gitleaksCheck: Void @check {
+    let dirty = gitRepo(
+      container
+        .from("alpine:3.21")
+        .withExec(["apk", "add", "--no-cache", "git"])
+        .withDirectory("/src", source.directory("testdata/gitleaks/bad"))
+        .withWorkdir("/src")
+        .withExec(["sh", "-c", ```sh
+set -e
+# dd|base64 bounds the read; `tr < /dev/urandom | head` would leave
+# tr SIGPIPEd and set -e would abort on the assignment's exit code.
+key=AKIA$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -dc 'A-Z0-9' | cut -c1-16)
+sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
+```]),
+    )
+    assert(failure(gitleaks(ws: dirty.asWorkspace).scan) != "unexpected success", "gitleaks missed a committed access key")
+    run(gitleaks(ws: gitFixture("testdata/gitleaks/clean").asWorkspace).scan)
+    null
+  }
+
+  """
+  vale: the banned word must fail both the markdown check and the
+  extracted-Rust-comments check; the clean fixture must pass both.
+  """
+  valeCheck: Void @check {
+    let bad = vale(ws: gitFixture("testdata/vale/bad").asWorkspace)
+    assert(failure(bad.md) != "unexpected success", "vale accepted prose it must flag")
+    assert(failure(bad.rustComments) != "unexpected success", "vale accepted a flagged rust comment")
+    let clean = vale(ws: gitFixture("testdata/vale/clean").asWorkspace)
+    run(clean.md)
+    run(clean.rustComments)
+    null
+  }
+
+  """
+  rust: the crate with misformatted code, a clippy lint and a failing
+  test must fail fmt, clippy and test; the clean crate must pass all
+  of them plus cargo-deny (its own deny.toml and a runtime
+  Cargo.lock, the way a fresh checkout gets one).
+  """
+  rustCheck: Void @check {
+    let bad = rust(ws: fixture("testdata/rust/bad"))
+    assert(failure(bad.fmt) != "unexpected success", "rustfmt accepted unformatted code")
+    assert(failure(bad.clippy) != "unexpected success", "clippy accepted code it must deny")
+    assert(failure(bad.test) != "unexpected success", "cargo test passed a failing test")
+    let cleanSource = container
+      .from("rust:1-trixie")
+      .withDirectory("/src", source.directory("testdata/rust/clean"))
+      .withWorkdir("/src")
+      .withExec(["cargo", "generate-lockfile"])
+      .directory("/src")
+    let clean = rust(ws: cleanSource.asWorkspace)
+    run(clean.fmt)
+    run(clean.clippy)
+    run(clean.test)
+    run(clean.deny)
+    null
+  }
+}

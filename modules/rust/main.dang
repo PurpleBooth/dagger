@@ -24,10 +24,6 @@ type Rust {
     self
   }
 
-  """
-  Shared toolchain base: rust:1-trixie, git/curl/unzip, warm cargo
-  caches, source at /src.
-  """
   let base: Container! {
     container
       .from("rust:1-trixie")
@@ -36,6 +32,7 @@ apt-get update
 apt-get install -y --no-install-recommends git curl unzip ca-certificates
 rm -rf /var/lib/apt/lists/*
 ```])
+      .withExec(["rustup", "component", "add", "rustfmt", "clippy"])
       .withEnvVariable("CARGO_TERM_COLOR", "always")
       .withEnvVariable("CARGO_NET_RETRY", "5")
       .withMountedCache("/usr/local/cargo/registry", cacheVolume("rust-cargo-registry"))
@@ -112,49 +109,4 @@ cargo-deny --version
     null
   }
 
-  """
-  Executable contract: tiny inline crates prove fmt, test and clippy
-  reject violations and accept clean sources. No repo source is
-  involved, so any workspace can run it:
-  `dagger check -m rust selftest`.
-  """
-  selftest: Void @check {
-    container
-      .from("rust:1-trixie")
-      .withExec(["bash", "-c", ```sh
-set -e
-# rust:1-trixie ships without the rustfmt/clippy components; the
-# checks below need both.
-rustup component add rustfmt clippy >/dev/null
-mkdir -p /tmp/fmt /tmp/tst /tmp/clip
-
-cd /tmp/fmt
-printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
-mkdir -p src
-printf 'fn main(){let x=1;println!("{}",x);}\n' > src/main.rs
-if cargo fmt --all --check >/dev/null 2>&1; then echo fmt-accepted-misformatted; exit 1; fi
-cargo fmt --all
-cargo fmt --all --check >/dev/null 2>&1 || { echo fmt-rejected-formatted; exit 1; }
-
-cd /tmp/tst
-printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
-mkdir -p src
-printf 'fn main(){}\n#[test]\nfn t(){assert_eq!(1+1,2);}\n' > src/main.rs
-cargo test --workspace >/dev/null 2>&1 || { echo test-failed-clean-suite; exit 1; }
-printf 'fn main(){}\n#[test]\nfn t(){assert_eq!(1+1,3);}\n' > src/main.rs
-if cargo test --workspace >/dev/null 2>&1; then echo test-accepted-failing-suite; exit 1; fi
-
-cd /tmp/clip
-printf '[package]\nname="fx"\nversion="0.1.0"\nedition="2021"\n' > Cargo.toml
-mkdir -p src
-printf 'fn main(){let x=5;if x==true{}}\n' > src/main.rs
-if cargo clippy --workspace --all-targets -- -D warnings >/dev/null 2>&1; then echo clippy-accepted-lint-violation; exit 1; fi
-printf 'fn main(){let x=true;if x{}}\n' > src/main.rs
-cargo clippy --workspace --all-targets -- -D warnings >/dev/null 2>&1 || { echo clippy-rejected-clean; exit 1; }
-
-echo rust-selftest-ok
-```])
-      .sync
-    null
-  }
 }

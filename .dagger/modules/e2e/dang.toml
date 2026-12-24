@@ -1,0 +1,23 @@
+dang = "2.5"
+
+[imports]
+
+[imports.Dagger]
+dagger = "v1.0.0-beta.34"
+
+[imports.Dagger.modules]
+
+[imports.Dagger.modules.rust]
+source = "../../../modules/rust"
+
+[imports.Dagger.modules.cog]
+source = "../../../modules/cog"
+
+[imports.Dagger.modules.gitleaks]
+source = "../../../modules/gitleaks"
+
+[imports.Dagger.modules.shfmt]
+source = "../../../modules/shfmt"
+
+[imports.Dagger.modules.vale]
+source = "../../../modules/vale"

@@ -18,17 +18,21 @@ consuming repo's `.dagger/modules/`. Authoring SDK is Dang by default.
 See [docs/MAP.md](docs/MAP.md) for the system map and
 [docs/adr/](docs/adr/) for the decisions behind it.
 
-Every module ships a `selftest` check — an executable contract that
-proves the tool flags violations and accepts clean sources, against
-inline fixtures, in any workspace. The mirror's sync workflow runs
-them after every sync.
+The modules carry no test code of their own. The e2e module
+(`.dagger/modules/e2e`) is the test runner: one bad and one clean
+fixture per tool under `testdata/`, the bad one must fail the tool's
+check, the clean one must pass — dagger/prettier's pattern. The
+root `dagger.toml` carves consumer-facing checks out of the in-repo
+surface with `check.skip` (this repo is not itself a Rust project);
+consumers wire the same modules without skips. The mirror's sync
+workflow runs the whole surface after every sync.
 
 ## Modules
 
 | Module | Checks it provides | Notes |
 | --- | --- | --- |
-| [rust](modules/rust) | `fmt` · `clippy` · `test` · `deny` · `selftest` | cargo caches in `rust-cargo-*` volumes, shared across consumers |
-| [cog](modules/cog) | `check` · `selftest` | conventional commits over the history the checkout brings |
-| [gitleaks](modules/gitleaks) | `scan` · `selftest` | depth owned by the checkout, one command serves tip and full-history gates |
-| [shfmt](modules/shfmt) | `fmt` · `selftest` | |
-| [vale](modules/vale) | `md` · `rust-comments` · `selftest` | scope via repo's `.vale/paths` (falls back to tracked `*.md`) + its own `.vale.ini` |
+| [rust](modules/rust) | `fmt` · `clippy` · `test` · `deny` | cargo caches in `rust-cargo-*` volumes, shared across consumers |
+| [cog](modules/cog) | `check` | conventional commits over the history the checkout brings |
+| [gitleaks](modules/gitleaks) | `scan` | depth owned by the checkout, one command serves tip and full-history gates |
+| [shfmt](modules/shfmt) | `fmt` | |
+| [vale](modules/vale) | `md` · `rust-comments` | scope via repo's `.vale/paths` (falls back to tracked `*.md`) + its own `.vale.ini` |

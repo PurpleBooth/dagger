@@ -1,43 +1,39 @@
 # Workspace wiring for the tool modules in this repository. Checked in
 # so any clone can run `dagger check -m <module> <check>` right away —
 # the same wiring the mirror CI uses post-sync (ADR 0004).
-[modules.dang-sdk]
-source = "dagger.io/sdk/dang"
-
-[sdks.dang]
-module = "dang-sdk"
-
+#
+# check.skip carves each tool's consumer-facing checks out of the
+# in-repo `dagger check` surface: the tools repo is not itself a Rust
+# project, a formatted shell repo, or prose to lint, so those checks
+# have no workspace to pass against here (and the testdata fixtures
+# deliberately carry violations a repo-wide run would flag). e2e
+# proves them against real fixtures instead; consumers run them
+# against their own workspaces.
 [modules.rust]
 source = "./modules/rust"
+main = false
+check.skip = ["fmt", "clippy", "test", "deny"]
 
 [modules.cog]
 source = "./modules/cog"
+main = false
 
 [modules.gitleaks]
 source = "./modules/gitleaks"
+main = false
 
 [modules.shfmt]
 source = "./modules/shfmt"
+main = false
+check.skip = ["fmt"]
 
 [modules.vale]
 source = "./modules/vale"
+main = false
+check.skip = ["md", "rustComments"]
 
-[sdks.dang.scopes.".dagger/modules/rust"]
-is-module = true
-name = "rust"
+# The e2e test runner — prettier's pattern: fixtures under testdata/,
+# assertions outside the tool modules' interfaces (ADR 0005).
+[modules.e2e]
+source = ".dagger/modules/e2e"
 
-[sdks.dang.scopes.".dagger/modules/cog"]
-is-module = true
-name = "cog"
-
-[sdks.dang.scopes.".dagger/modules/gitleaks"]
-is-module = true
-name = "gitleaks"
-
-[sdks.dang.scopes.".dagger/modules/shfmt"]
-is-module = true
-name = "shfmt"
-
-[sdks.dang.scopes.".dagger/modules/vale"]
-is-module = true
-name = "vale"

@@ -14,11 +14,12 @@ gate improvement had to be re-applied per consumer.
 ## Decision
 
 One module per tool or technology (`rust`, `cog`, `gitleaks`,
-`shfmt`, `vale`), exposing the tool's checks (`dagger check -m rust
-fmt`) plus a `selftest` contract. Consumer-specific shape — wasm
-builds, e2e stacks, frontend builds, prose scopes — stays in the
-consumer's own in-repo glue module, which may reuse the pipeline
-binary as its engine.
+`shfmt`, `vale`), exposing only the tool's checks (`dagger check -m
+rust fmt`) — no test code in the interface; the e2e suite (ADR 0005)
+asserts behavior against testdata/ fixtures. Consumer-specific
+shape — wasm builds, e2e stacks, frontend builds, prose scopes —
+stays in the consumer's own in-repo glue module, which may reuse
+the pipeline binary as its engine.
 
 ## Consequences
 

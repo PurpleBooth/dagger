@@ -1,0 +1,5 @@
+extends: existence
+level: error
+message: banned word
+tokens:
+  - foobar

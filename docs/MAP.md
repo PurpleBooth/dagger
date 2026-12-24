@@ -8,14 +8,20 @@ ADRs in [adr/](adr/) record the decisions.
 
 ```
 knot mono-repo (this repo, source of truth)
-├── modules/                     one directory per tool/technology
-│   ├── rust/                    Rust.fmt · Rust.clippy · Rust.test · Rust.deny · Rust.selftest
-│   ├── cog/                     Cog.check · Cog.selftest
-│   ├── gitleaks/                Gitleaks.scan · Gitleaks.selftest
-│   ├── shfmt/                   Shfmt.fmt · Shfmt.selftest
-│   └── vale/                    Vale.md · Vale.rust-comments · Vale.selftest
+├── modules/                     one directory per tool/technology; pure tool
+│   │                            surface, no test code in the interfaces
+│   ├── rust/                    Rust.fmt · Rust.clippy · Rust.test · Rust.deny
+│   ├── cog/                     Cog.check
+│   ├── gitleaks/                Gitleaks.scan
+│   ├── shfmt/                   Shfmt.fmt
+│   └── vale/                    Vale.md · Vale.rust-comments
+├── testdata/                    fixtures — one bad/ and one clean/ case per tool
+│                                (sources, commit messages, config templates)
+├── .dagger/modules/e2e/         the test runner: imports the five tools, asserts
+│                                bad fails + clean passes (prettier's pattern)
 └── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch),
-                                        then runs every module's selftest on the mirror
+                                        then `dagger check` — the whole surface —
+                                        on the mirror
 
 github.com/PurpleBooth/dagger   read-only mirror — exists because installs resolve
                                 only go-gettable hosts; a diverging mirror is a
@@ -32,7 +38,7 @@ consumers                       pin modules/<name>@<tag> in dagger.toml + dang w
 | Store | What it holds | Owner |
 | --- | --- | --- |
 | repo tags (`vX.Y.Z`) | releases — repo-wide, not per-module | mono-repo |
-| consumer `dagger.lock` | the exact pins a workspace resolves | consumers |
+| `dagger.lock` | the exact pins a workspace resolves | every repo that wires the modules |
 | consumer `.dagger/` | generated wiring + vendored module copies; committed, drift gated by the `generate` check | consumers |
 | engine cache volumes (`rust-cargo-*`) | warm cargo dependency/target layers shared across consumers | the Dagger engine |
 
@@ -44,7 +50,7 @@ sequenceDiagram
     participant gh as consumer CI workflow
     participant eng as Dagger engine
     dev->>gh: push
-    gh->>eng: dagger check -m rust fmt · -m cog check · -m gitleaks scan · -m vale md · -m <glue> <consumer checks>
+    gh->>eng: dagger check -m rust fmt · -m shfmt fmt · -m cog check · -m gitleaks scan · -m vale md · -m <glue> <consumer checks>
     eng->>eng: each module builds its own tool container from the workspace dir
     eng-->>gh: per-check pass/fail, each with its own cache chain
 ```
@@ -64,16 +70,20 @@ module), wire the dang scopes, and commit `dagger generate` output.
 - **Repo-wide release tags**: modules evolve together and there is
   one consumer roster to keep honest; per-module tags buy nothing
   yet. See [adr/0003-repo-wide-release-tags.md](adr/0003-repo-wide-release-tags.md).
-- **Selftests run on the mirror**: the knot has no CI runner, and
-  module selftests need a container runtime for the Dagger engine —
+- **Tests run on the mirror**: the knot has no CI runner, and the
+  check surface needs a container runtime for the Dagger engine —
   the mirror's GitHub runners have one. Tests therefore gate the
   mirror (post-sync), never pre-push. See
-  [adr/0004-selftests-run-in-mirror.md](adr/0004-selftests-run-in-mirror.md).
+  [adr/0004-tests-run-in-mirror.md](adr/0004-tests-run-in-mirror.md).
+- **E2E as the check surface**: tools stay pure tool surface; every
+  cross-module assertion lives in `e2e` over testdata/ fixtures,
+  with must-fail contracts, mirroring dagger/prettier's pattern.
+  See [adr/0005-e2e-as-check-surface.md](adr/0005-e2e-as-check-surface.md).
 
 ## Expected next
 
 - More tool modules as real consumers appear (a generic `just`
   module, `trunk`, `cosign`...). Extract when a second repo wants the
   check, not before.
-- If the knot gains a runner with a container runtime, move selftests
-  pre-push and retire ADR 0004's trade-off.
+- If the knot gains a runner with a container runtime, move the
+  check surface pre-push and retire ADR 0004's trade-off.
