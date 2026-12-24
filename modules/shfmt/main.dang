@@ -28,4 +28,18 @@ type Shfmt {
       .sync
     null
   }
+
+  """
+  shfmt -w over the workspace; returns the reformatted tree as a
+  changeset to review and apply (`dagger generate -y`).
+  """
+  fix: Changeset! @generate {
+    container
+      .from("mvdan/shfmt:v3.15.0-alpine")
+      .withWorkdir("/src")
+      .withMountedDirectory(".", self.source)
+      .withExec(["shfmt", "-w", "."])
+      .directory(".")
+      .changes(source)
+  }
 }

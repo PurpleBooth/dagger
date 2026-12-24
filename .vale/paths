@@ -1,0 +1,10 @@
+README.md
+AGENTS.md
+modules/cog/README.md
+modules/docker/README.md
+modules/gitleaks/README.md
+modules/helm-unit/README.md
+modules/keycloak/README.md
+modules/rust/README.md
+modules/shfmt/README.md
+modules/vale/README.md

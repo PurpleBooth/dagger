@@ -205,12 +205,13 @@ cargo-deny --version
   working over whatever git state the workspace carries (fresh
   checkouts, plain directories, dirty trees).
   """
-  fixAll: Directory! {
+  fixAll: Changeset! @generate {
     base
       .withExec(["cargo", "fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged", "--allow-no-vcs"])
       .withExec(["cargo", "clippy", "--fix", "--workspace", "--all-targets", "--allow-dirty", "--allow-staged", "--allow-no-vcs", "--", "-D", "warnings"])
       .withExec(["cargo", "fmt", "--all"])
       .directory("/src")
+      .changes(source)
   }
 
   """

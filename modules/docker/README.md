@@ -3,9 +3,9 @@
 Build your container image as a CI check. `image` is the built
 container — consumers mount it, run it, export it; `build` is the
 gate: evaluating the image runs the build, so a Dockerfile that does
-not build is a red check without any extra plumbing. There is
-deliberately no publish here — pushing to a registry is the
-consumer's release flow, not this module's job.
+not build is a red check without any extra plumbing. Publishing is
+deliberately out of scope — pushing to a registry is the consumer's
+release flow, not this module's job.
 
 ## Install
 

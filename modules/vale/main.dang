@@ -69,6 +69,41 @@ vale --version
   }
 
   """
+  The markdown-scope vale invocation: .vale/paths when present, else
+  every tracked *.md.
+  """
+  let mdScript: String! {
+    ```sh
+if [ -f .vale/paths ]; then paths=$(cat .vale/paths); else paths=$(git ls-files '*.md'); fi
+vale $paths
+```
+  }
+
+  """
+  The Rust-comments scope as a ready container: extract every
+  tracked *.rs comment into paragraphs, vale over the result. Skips
+  silently when the repo has no Rust sources.
+  """
+  let rustCommentsTool: Container! {
+    tool.withExec(["bash", "-c", (```sh
+set -e
+status=0
+tmp=$(mktemp -d)
+mkdir -p $tmp/comments
+``` + "\n" + extractAwk + "\n" + ```sh
+while IFS= read -r f; do
+  out=$tmp/comments/$f.md
+  mkdir -p $(dirname $out)
+  awk -f $tmp/extract.awk "$f" > "$out"
+done < <(git ls-files '*.rs')
+if [ -n "$(ls -A $tmp/comments)" ]; then
+  vale --config .vale.ini $tmp/comments || status=1
+fi
+exit $status
+```)])
+  }
+
+  """
   Rust-comment extraction: strip comment markers, join consecutive
   comment lines into paragraphs (headings and bullets start their
   own; paragraphs close with a period — comment fragments rarely end
@@ -92,10 +127,7 @@ AWK
   """
   md: Void @check {
     tool
-      .withExec(["bash", "-c", ```sh
-if [ -f .vale/paths ]; then paths=$(cat .vale/paths); else paths=$(git ls-files '*.md'); fi
-vale $paths
-```])
+      .withExec(["bash", "-c", mdScript])
       .sync
     null
   }
@@ -105,8 +137,87 @@ vale $paths
   Skips silently when the repo has no Rust sources.
   """
   rustComments: Void @check {
-    tool
-      .withExec(["bash", "-c", (```sh
+    rustCommentsTool.sync
+    null
+  }
+
+  """
+  One lint run per scope — the collection behind `dagger check -m
+  vale` when several scopes are wired. Keys: `md`, `rust-comments`.
+  """
+  targets: Targets! {
+    Targets(source: source, install: install, extractAwk: extractAwk)
+  }
+}
+
+"""
+The vale scope collection: one lint run per configured scope.
+"""
+type Targets @collection {
+  let source: Directory!
+  let install: String!
+  let extractAwk: String!
+  keys: [String!]! @keys
+
+  new(source: Directory!, install: String!, extractAwk: String!) {
+    self.source = source
+    self.install = install
+    self.extractAwk = extractAwk
+    self.keys = ["md", "rust-comments"]
+    self
+  }
+
+  """
+  One scope's lint, by key: `md` or `rust-comments`.
+  """
+  target(key: String!): Target! @get {
+    Target(key: key, source: source, install: install, extractAwk: extractAwk)
+  }
+}
+
+"""
+A single vale scope run.
+"""
+type Target {
+  let key: String!
+  let source: Directory!
+  let install: String!
+  let extractAwk: String!
+
+  new(key: String!, source: Directory!, install: String!, extractAwk: String!) {
+    self.key = key
+    self.source = source
+    self.install = install
+    self.extractAwk = extractAwk
+    self
+  }
+
+  """
+  The check container: tool + the repo at /src.
+  """
+  let tool: Container! {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", install])
+      .withDirectory("/src", source)
+      .withWorkdir("/src")
+  }
+
+  """
+  The markdown-scope vale invocation.
+  """
+  let mdScript: String! {
+    ```sh
+if [ -f .vale/paths ]; then paths=$(cat .vale/paths); else paths=$(git ls-files '*.md'); fi
+vale $paths
+```
+  }
+
+  """
+  The Rust-comments scope as a ready container.
+  """
+  let rustCommentsTool: Container! {
+    tool.withExec(["bash", "-c", (```sh
 set -e
 status=0
 tmp=$(mktemp -d)
@@ -122,8 +233,26 @@ if [ -n "$(ls -A $tmp/comments)" ]; then
 fi
 exit $status
 ```)])
-      .sync
+  }
+
+  """
+  vale over this scope; a nonzero exit fails the check.
+  """
+  lint: Void @check {
+    if (key == "md") {
+      mdTool.sync
+    } else if (key == "rust-comments") {
+      rustCommentsTool.sync
+    } else {
+      raise "vale.target: unknown scope ${key} (want md or rust-comments)"
+    }
     null
   }
 
+  """
+  The markdown-scope container.
+  """
+  let mdTool: Container! {
+    tool.withExec(["bash", "-c", mdScript])
+  }
 }
