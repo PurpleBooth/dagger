@@ -225,14 +225,14 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   }
 
   """
-  cucumber: a feature with no matching steps must fail at generation
+  playwright-bdd: a feature with no matching steps must fail at generation
   (playwright-bdd's missingSteps defaults to fail-on-gen, so the TDD
   red state is a failed check, not a skipped test); the clean suite
   must generate, serve and pass.
   """
-  cucumberCheck: Void @check {
-    assert(failure(cucumber(ws: fixture("testdata/cucumber/bad")).test) != "unexpected success", "cucumber passed a suite with missing steps")
-    run(cucumber(ws: fixture("testdata/cucumber/clean")).test)
+  bddCheck: Void @check {
+    assert(failure(playwrightBdd(ws: fixture("testdata/playwright-bdd/bad")).test) != "unexpected success", "playwright-bdd passed a suite with missing steps")
+    run(playwrightBdd(ws: fixture("testdata/playwright-bdd/clean")).test)
     null
   }
 

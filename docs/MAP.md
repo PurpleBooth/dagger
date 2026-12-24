@@ -21,7 +21,7 @@ knot mono-repo (this repo, source of truth)
 │   │                            real use
 │   ├── docker/                  Docker.image (the built container) · Docker.build
 │   │                            (the CI gate; skips when no Dockerfile configured)
-│   └── cucumber/                Cucumber.test — bddgen over the upstream
+│   └── playwright-bdd/           PlaywrightBdd.test — bddgen over the upstream
 │                                playwright runner (generate, merge, delegate)
 ├── testdata/                    fixtures — one bad/ and one clean/ case per tool
 │                                (sources, commit messages, config templates)

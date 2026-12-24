@@ -31,5 +31,5 @@ source = "../../../modules/keycloak"
 [imports.Dagger.modules.docker]
 source = "../../../modules/docker"
 
-[imports.Dagger.modules.cucumber]
-source = "../../../modules/cucumber"
+[imports.Dagger.modules.playwrightBdd]
+source = "../../../modules/playwright-bdd"

@@ -18,7 +18,7 @@ $ dagger module install github.com/PurpleBooth/dagger/modules/cucumber@vX.Y.Z
   Run the BDD suite.
   """
   e2e: Void! @check {
-    Cucumber
+    PlaywrightBdd
       .new(
         ws: self.src,
         path: "e2e",

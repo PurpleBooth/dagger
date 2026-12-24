@@ -1,5 +1,5 @@
 """
-Cucumber — Gherkin features over the shared Playwright runner.
+PlaywrightBdd — Gherkin features over the shared Playwright runner.
 
 The consumer's playwright.config.ts calls defineBddConfig() and points
 testDir at the generated specs; its package.json carries playwright-bdd
@@ -13,7 +13,7 @@ Install a check:
 
     dagger check -m cucumber test
 """
-type Cucumber {
+type PlaywrightBdd {
   """
   The workspace: playwright.config.ts with defineBddConfig, the
   features directory, step definitions, and package.json listing

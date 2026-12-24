@@ -42,10 +42,10 @@ source = "./modules/docker"
 main = false
 check.skip = ["build"]
 
-# cucumber's test needs a config + features workspace; proven by the
+# playwright-bdd's test needs a config + features workspace; proven by the
 # e2e fixtures like the other tool checks.
-[modules.cucumber]
-source = "./modules/cucumber"
+[modules.playwright-bdd]
+source = "./modules/playwright-bdd"
 main = false
 check.skip = ["test"]
 

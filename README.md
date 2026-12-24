@@ -29,7 +29,7 @@ runs it alongside your own checks.
 | [helm-unit](modules/helm-unit) | Run Helm unit tests on every chart it finds |
 | [keycloak](modules/keycloak) | Boot Keycloak with a test realm for OIDC integration tests |
 | [docker](modules/docker) | Build your container image as a CI check |
-| [cucumber](modules/cucumber) | Gherkin features over the playwright runner: generate with playwright-bdd, then run the generated specs |
+| [playwright-bdd](modules/playwright-bdd) | Gherkin features via playwright-bdd: generate, merge, then run on the playwright runner |
 
 Deeper detail: [docs/MAP.md](docs/MAP.md) (system map) and
 [docs/adr/](docs/adr/) (decisions).
