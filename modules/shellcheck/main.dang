@@ -50,7 +50,7 @@ type Shellcheck {
     """
     Shell script paths to exclude from checking
     """
-    exclude: [String!]!,
+    exclude: [String!]! = [],
   ) {
     self.ws = ws
     self.exclude = exclude
