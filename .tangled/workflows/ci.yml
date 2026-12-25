@@ -80,6 +80,7 @@ steps:
   - name: Release
     command: |
       set -euo pipefail
+      export PATH="$HOME/.local/bin:$PATH"
       if [[ ${TANGLED_REF:-} != "refs/heads/$TANGLED_REPO_DEFAULT_BRANCH" ]]; then
         echo "skipping release: $TANGLED_REF (only the default branch releases)"
         exit 0
