@@ -51,9 +51,12 @@ steps:
     command: |
       set -euo pipefail
       # dl.dagger.io serves the pinned release again; the install script
-      # installs the binary into /usr/local/bin — no docker involved for
-      # the CLI (docker stays for the engine the CLI starts itself).
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="/usr/local/bin" sh
+      # drops the binary into ~/.local/bin — the runner's steps are
+      # unprivileged, so /usr/local/bin is not writable, and each step
+      # gets a fresh shell, so every dagger-calling step re-exports PATH
+      # itself (docker stays for the engine the CLI starts itself).
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="$HOME/.local/bin" sh
+      export PATH="$HOME/.local/bin:$PATH"
       dagger version
 
   - name: Check
@@ -66,6 +69,7 @@ steps:
         echo "skipping check: HEAD is a version bump commit"
         exit 0
       fi
+      export PATH="$HOME/.local/bin:$PATH"
       dagger check --progress plain
   - name: Release
     command: |
