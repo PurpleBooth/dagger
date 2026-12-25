@@ -57,6 +57,9 @@ steps:
       # itself (docker stays for the engine the CLI starts itself).
       curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="$HOME/.local/bin" sh
       export PATH="$HOME/.local/bin:$PATH"
+      # DAGGER_CLOUD_TOKEN arrives from the spindle's secret injection;
+      # the CLI reads it to send traces to Dagger Cloud.
+      export DAGGER_CLOUD_TOKEN="${DAGGER_CLOUD_TOKEN:-}"
       dagger version
 
   - name: Check
@@ -70,6 +73,9 @@ steps:
         exit 0
       fi
       export PATH="$HOME/.local/bin:$PATH"
+      # DAGGER_CLOUD_TOKEN arrives from the spindle's secret injection;
+      # the CLI reads it to send traces to Dagger Cloud.
+      export DAGGER_CLOUD_TOKEN="${DAGGER_CLOUD_TOKEN:-}"
       dagger check --progress plain
   - name: Release
     command: |
