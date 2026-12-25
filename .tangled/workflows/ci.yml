@@ -51,10 +51,9 @@ steps:
     command: |
       set -euo pipefail
       # dl.dagger.io serves the pinned release again; the install script
-      # drops the exact binary into ~/.local/bin — no docker involved for
+      # installs the binary into /usr/local/bin — no docker involved for
       # the CLI (docker stays for the engine the CLI starts itself).
-      curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="$HOME/.local/bin" sh
-      export PATH="$HOME/.local/bin:$PATH"
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | DAGGER_VERSION="${DAGGER_VERSION}" BIN_DIR="/usr/local/bin" sh
       dagger version
 
   - name: Check
