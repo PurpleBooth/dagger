@@ -108,12 +108,34 @@ git commit -qF message.txt
   one; the clean fixtures pass both checks.
   """
   shellCheck: Void @check {
-    let bad = shellcheck(ws: fixture("testdata/shellcheck/bad"))
+    let bad = shellcheck(ws: fixture("testdata/shellcheck/bad"), exclude: [])
     assert(failure(bad.check) != "unexpected success", "shellcheck accepted a script with findings")
     assert(failure(bad.workflowSteps) != "unexpected success", "shellcheck accepted a workflow step with findings")
-    let clean = shellcheck(ws: fixture("testdata/shellcheck/clean"))
+    let clean = shellcheck(ws: fixture("testdata/shellcheck/clean"), exclude: [])
     run(clean.check)
     run(clean.workflowSteps)
+    null
+  }
+
+  """
+  shellCheckExclude: the exclude setting skips vendored scripts: a
+  repo whose only bad script lives under the excluded pattern passes,
+  the listing drops the excluded script, and the per-script check
+  still fails on the script that remains.
+  """
+  shellCheckExclude: Void @check {
+    let onlyVendored = shellcheck(
+      ws: fixture("testdata/shellcheck/onlyvendored"),
+      exclude: ["vendored/**"],
+    )
+    run(onlyVendored.check)
+    let partly = shellcheck(
+      ws: fixture("testdata/shellcheck/excluded"),
+      exclude: ["vendored/**"],
+    )
+    assert(partly.scriptPaths.length == 1, "exclude did not drop vendored/** from the listing")
+    assert(partly.scriptPaths[0] == "bad.sh", "listing does not start with the only remaining script")
+    assert(failure(partly.check) != "unexpected success", "check passed a fixture with a bad script")
     null
   }
 

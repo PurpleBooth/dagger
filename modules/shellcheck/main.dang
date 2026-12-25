@@ -4,25 +4,106 @@ shellcheck — shell script linting across the workspace.
 Lints every shell script it finds: files ending in .sh or .bash, plus
 extensionless files whose first bytes carry the #! magic for a shell
 interpreter. Also lints the steps of tangled workflows: every
-`.steps[].command` of .tangled/workflows/*.yml, checked the way the
+.steps[].command of .tangled/workflows/*.yml, checked the way the
 runner runs them (each step as its own bash script). Point CI at it
-with `dagger check Shell.check`.
+with `dagger check Shellcheck.check`.
+
+Every script is checked in its own container, so results are cached
+per script — editing one script only re-checks that script. Skip
+vendored or generated scripts with the exclude setting:
+
+    [modules.shellcheck.settings]
+    exclude = ["vendored/**", "scripts/legacy.sh"]
 """
 type Shellcheck {
   """
-  The repository to check.
+  Shell script paths to exclude from checking, as glob patterns
+  matched against workspace-relative paths.
   """
-  source: Directory!
-  new(ws: Workspace!) {
-    self.source = ws.directory("/")
+  pub exclude: [String!]!
+
+  """
+  The discovered scripts, each held as its own read so a script's
+  result is cached until that script changes.
+  """
+  let sources: [ScriptSource!]!
+
+  """
+  The raw discovery output: one workspace-relative path per line.
+  """
+  discoveryOut: String! {
+    base
+      .withDirectory("/src", ws.directory("/"))
+      .withWorkdir("/src")
+      .withExec(["bash", "-c", discoverScript, "--"] + exclude)
+      .stdout
+  }
+
+  """
+  The workspace the module was constructed with, kept so the workflow
+  gate reads the same tree discovery did.
+  """
+  let ws: Workspace!
+
+  new(
+    ws: Workspace!,
+    """
+    Shell script paths to exclude from checking
+    """
+    exclude: [String!]!,
+  ) {
+    self.ws = ws
+    self.exclude = exclude
+    self.sources = discoveryOut
+      .split("\n")
+      .filter { line => line != "" }
+      .map { path => ScriptSource(path: path, file: ws.file(path)) }
     self
+  }
+
+  """
+  Run shellcheck over every shell script in the workspace: .sh/.bash
+  by extension, or a first line carrying the #! magic with a shell
+  interpreter (sh, bash, dash, zsh, ash, mksh). Each script is its
+  own container, merged into one directory — one failing script fails
+  the check with that script's findings, the rest stay cached.
+  Nothing to lint passes — a repo without scripts doesn't break CI
+  by pinning the module.
+  """
+  pub check: Void @check {
+    let layers = scripts.reduce(directory) { layers, script =>
+      layers.withDirectory("", script.checkLayer)
+    }
+    layers.sync
+    null
+  }
+
+  """
+  Find every shell script at or below the workspace root and return
+  them as Script objects, each individually checkable.
+  """
+  pub scripts: [Script!] {
+    sources.map { source =>
+      Script(
+        file: source.file,
+        path: source.path,
+        base: base,
+      )
+    }
+  }
+
+  """
+  The discovered script paths, relative to the workspace root.
+  """
+  pub scriptPaths: [String!] {
+    sources.map { source => source.path }
   }
 
   """
   The lint container: bookworm with shellcheck v0.11.0, pinned release
   asset, sha256-verified, plus a YAML reader for the workflow gate.
   """
-  let ciTools: Container! {
+  pub base: Container! {
     container
       .from("debian:bookworm-slim")
       .withExec(["apt-get", "update"])
@@ -50,54 +131,6 @@ type Shellcheck {
   }
 
   """
-  shellcheck over every shell script in the workspace: .sh/.bash by
-  extension, or a first line carrying the #! magic with a shell
-  interpreter (sh, bash, dash, zsh, ash, mksh). Nothing to lint
-  passes — a repo without scripts doesn't break CI by pinning the
-  module.
-  """
-  check: Void @check {
-    self.ciTools
-      .withDirectory("/src", self.source)
-      .withWorkdir("/src")
-      .withExec([
-        "bash", "-c",
-        ```sh
-        set -eu
-        list=$(mktemp)
-        find . -type f -not -path './.git/*' -print0 | while IFS= read -r -d '' f; do
-          case "$f" in
-            *.sh|*.bash) printf '%s\0' "$f" >> "$list"; continue ;;
-          esac
-          # Extensionless: read the first bytes, look for the #! magic.
-          first=$(dd if="$f" bs=64 count=1 2>/dev/null | tr -d '\0' | head -n 1)
-          case "$first" in
-            '#!'*)
-              interp=""
-              for word in $first; do
-                case "$word" in
-                  '#!'|'#!/usr/bin/env'|'#!/bin/env') ;;
-                  *) interp="$word"; break ;;
-                esac
-              done
-              case "$(basename "$interp")" in
-                sh|bash|dash|zsh|ash|mksh|busybox) printf '%s\0' "$f" >> "$list" ;;
-              esac
-              ;;
-          esac
-        done
-        if [ -s "$list" ]; then
-          xargs -0 shellcheck -x < "$list"
-        else
-          echo "no shell scripts found"
-        fi
-        ```,
-      ])
-      .sync
-    null
-  }
-
-  """
   Shell gate over the workflows: every `.steps[].command` of
   .tangled/workflows/*.yml lands in a file named after the workflow,
   step index and step name, and shellcheck checks them as bash — the
@@ -105,9 +138,9 @@ type Shellcheck {
   lint every command as a bash script. A repo without tangled
   workflows passes.
   """
-  workflowSteps: Void @check {
-    self.ciTools
-      .withDirectory("/src", self.source)
+  pub workflowSteps: Void @check {
+    base
+      .withDirectory("/src", ws.directory("/"))
       .withWorkdir("/src")
       .withExec([
         "bash", "-c",
@@ -118,27 +151,141 @@ type Shellcheck {
           exit 0
         fi
         dir=$(mktemp -d)
-        python3 - "$dir" <<'PYEOF'
-        import glob
-        import re
-        import sys
+        export dir
 
-        import yaml
+        python3 - <<'PY'
+import glob, os, yaml
 
-        out = sys.argv[1]
-        for workflow in sorted(glob.glob(".tangled/workflows/*.yml")):
-            doc = yaml.safe_load(open(workflow, encoding="utf-8")) or {}
-            for i, step in enumerate(doc.get("steps") or []):
-                base = workflow.split("/")[-1]
-                name = re.sub(r"[^A-Za-z0-9]+", "-", step.get("name") or "step-%d" % i).strip("-")
-                command = step.get("command") or ""
-                with open("%s/%s--%d-%s.sh" % (out, base, i, name), "w", encoding="utf-8") as f:
-                    f.write(command)
-        PYEOF
-        shellcheck -s bash "$dir"/*.sh
+for path in sorted(glob.glob(".tangled/workflows/*.yml")):
+    with open(path) as fh:
+        doc = yaml.safe_load(fh) or {}
+    for i, step in enumerate(doc.get("steps") or []):
+        command = step.get("command") or ""
+        name = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(step.get("name") or i))
+        out = os.path.join(os.environ["dir"], f"{os.path.basename(path)}-{i}-{name}.bash")
+        with open(out, "w") as fh:
+            fh.write(command)
+PY
+
+        cd "$dir"
+        ok=1
+        for f in *; do
+          if ! shellcheck -x "$f"; then
+            ok=0
+          fi
+        done
+        [ "$ok" -eq 1 ]
         ```,
       ])
       .sync
     null
+  }
+
+  """
+  The discovery script run inside base: .sh/.bash by extension, or
+  extensionless files whose first bytes carry the #! magic of a shell
+  interpreter, minus the exclude patterns (bash-style globs passed as
+  trailing exec arguments, matched against workspace-relative
+  paths). Prints one relative path per line; quiet when nothing
+  matches.
+  """
+  let discoverScript: String! {
+    ```sh
+    set -eu
+    find . -type f -not -path './.git/*' -print0 | while IFS= read -r -d '' f; do
+      case "$f" in
+        *.sh|*.bash) ;;
+        *)
+          # Extensionless: read the first bytes, look for the #! magic.
+          first=$(dd if="$f" bs=64 count=1 2>/dev/null | tr -d '\0' | head -n 1)
+          case "$first" in
+            '#!'*) ;;
+            *) continue ;;
+          esac
+          interp=""
+          for word in $first; do
+            case "$word" in
+              '#!'|'#!/usr/bin/env'|'#!/bin/env') ;;
+              *) interp="$word"; break ;;
+            esac
+          done
+          case "$(basename "$interp")" in
+            sh|bash|dash|zsh|ash|mksh|busybox) ;;
+            *) continue ;;
+          esac
+          ;;
+      esac
+      rel=$(printf '%s' "$f" | sed 's|^\./||')
+      skip=0
+      for pat in "$@"; do
+        # shellcheck disable=SC2254
+        case $rel in
+          $pat) skip=1; break ;;
+        esac
+      done
+      [ "$skip" -eq 1 ] || printf '%s\n' "$rel"
+    done
+    ```
+  }
+}
+
+"""
+A shell script as discovered in the workspace.
+"""
+type ScriptSource {
+  """
+  The path of the script relative to the workspace root
+  """
+  pub path: String!
+
+  """
+  The shell script file
+  """
+  pub file: File!
+}
+
+"""
+A shell script, individually checkable.
+"""
+type Script {
+  """
+  The shell script file to check
+  """
+  let file: File!
+
+  """
+  The path of the script relative to the workspace root
+  """
+  pub path: String!
+
+  """
+  The base container used to run shellcheck
+  """
+  let base: Container!
+
+  """
+  Run shellcheck on this script
+  """
+  pub check: Void @check {
+    execCheck.sync
+    null
+  }
+
+  """
+  Execute shellcheck on the script and return the resulting container.
+  Exposed separately so checkLayer can wrap it for parallel execution.
+  """
+  let execCheck: Container! {
+    base
+      .withMountedFile(path, file)
+      .withExec(["shellcheck", "-x", path])
+  }
+
+  """
+  Wraps the check result as a directory layer, so Shellcheck.check()
+  can run all checks in parallel via directory merging.
+  """
+  let checkLayer: Directory! {
+    directory.withFile(path, execCheck.file(path))
   }
 }
