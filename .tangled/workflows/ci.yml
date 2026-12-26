@@ -20,7 +20,7 @@ image: nixos
 environment:
   # Pinned: the CLI and the engine image move together, and a floating
   # beta could break the dang manifest format under us.
-  DAGGER_VERSION: v1.0.0-beta.34
+  DAGGER_VERSION: v1.0.0
 clone:
   skip: true
 virtualisation:
