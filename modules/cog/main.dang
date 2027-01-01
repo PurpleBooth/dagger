@@ -131,6 +131,10 @@ if git remote get-url origin >/dev/null 2>&1; then
 else
   git remote add origin "$PUSH_URL"
 fi
+# Dagger's directory mounts always omit dagger.lock, so the checkout
+# looks dirty (" D dagger.lock") and cog refuses to commit. Restore
+# tracked files from the object store .git carries.
+git checkout -- .
 if git describe --exact-match --tags >/dev/null 2>&1; then
   echo "release: HEAD already tagged — nothing to bump"
   exit 0
