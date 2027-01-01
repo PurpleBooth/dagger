@@ -86,4 +86,58 @@ cog --version
       .withExec(["cog", "bump", "--auto"])
       .stdout
   }
+
+  """The fleet release shape, extracted from nop's justfile and
+     bowman/nop CI: bump, ssh-sign the annotated tag and push branch
+     and tags to the remote. The key loads from COSIGN_PRIVATE_KEY via
+     env:// (ssh-ed25519 release key); tag signing needs
+     gpg.format=ssh. knownHosts pins the host key when given; the
+     runtime keyscan fallback is TOFU — pass a pin in production. A
+     HEAD already sitting on its release tag skips the bump cleanly
+     (idempotent re-runs)."""
+  bumpRelease(
+    sshKey: Secret!,
+    authorName: String!,
+    authorEmail: String!,
+    pushUrl: String!,
+    branch: String! = "main",
+    knownHosts: String! = "",
+  ): String! {
+    tool
+      .withSecretVariable("SSH_KEY", sshKey)
+      .withEnvVariable("GIT_NAME", authorName)
+      .withEnvVariable("GIT_EMAIL", authorEmail)
+      .withEnvVariable("PUSH_URL", pushUrl)
+      .withEnvVariable("BRANCH", branch)
+      .withEnvVariable("KNOWN_HOSTS", knownHosts)
+      .withExec(["bash", "-c", ```sh
+set -euo pipefail
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+chmod 600 ~/.ssh/id_ed25519
+if [ -n "$KNOWN_HOSTS" ]; then
+  printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+else
+  host=$(echo "$PUSH_URL" | sed -E 's#(ssh://)?([^@/]+@)?([^/:]+).*#\3#')
+  ssh-keyscan -H "$host" >> ~/.ssh/known_hosts 2>/dev/null
+fi
+git config user.name "$GIT_NAME"
+git config user.email "$GIT_EMAIL"
+git config gpg.format ssh
+git config tag.gpgsign true
+git config user.signingkey ~/.ssh/id_ed25519
+if git remote get-url origin >/dev/null 2>&1; then
+  git remote set-url origin "$PUSH_URL"
+else
+  git remote add origin "$PUSH_URL"
+fi
+if git describe --exact-match --tags >/dev/null 2>&1; then
+  echo "release: HEAD already tagged — nothing to bump"
+  exit 0
+fi
+cog bump --auto 2>&1
+git push origin "HEAD:$BRANCH" --tags
+```])
+      .stdout
+  }
 }
