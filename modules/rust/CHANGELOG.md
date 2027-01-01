@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## rust-v0.2.0 - 2027-01-01
+#### Features
+- (**rust**) add lockfile freshness check - (46c5b25) - Billie Thompson
+
+- - -
+
 ## rust-v0.1.0 - 2026-12-24
 #### Features
 - <span style="background-color: #d73a49; color: white; padding: 2px 6px; border-radius: 3px; font-weight: bold; font-size: 0.85em;">BREAKING</span>(**e2e**) replace per-module selftests with an e2e check surface - (2b7389f) - Billie Thompson
