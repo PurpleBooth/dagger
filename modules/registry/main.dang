@@ -1,0 +1,348 @@
+"""
+Image release flow: push multi-arch images to a registry, sign and
+verify them with cosign, scan them with trivy, attach an SBOM via
+syft and attest it. The build lives in the docker module — that one
+deliberately stops at build; everything past the registry gate is
+this module's job.
+
+The shape is the fleet's old per-repo glue (nop-ci, alertmanagerci,
+bowman-ci, leaflog-ci) extracted verbatim where the twins agreed:
+registry auth rides a docker config.json built from credentials,
+cosign is pinned to the digest two repos already shipped, trivy and
+syft are pinned by digest, and the signatures carry their rekor
+bundle (no --insecure-ignore-tlog).
+
+publish pushes from the engine, so it cannot reach a registry that
+runs as a service inside the pipeline — it targets reachable
+registries (ghcr.io and friends), which is what releases do. The
+*Local variants take that registry as a service instead: everything
+runs bound to it over plain HTTP with tlog upload off (a probe
+registry has no rekor). They exist so e2e and pipelines can prove
+the full push → sign → verify → scan → attest loop against a
+registry:2 service; production releases use the non-Local forms.
+"""
+type Registry {
+  new() {
+    self
+  }
+
+  """
+  The docker config.json with basic auth for the registry, mounted
+  into the tool containers via DOCKER_CONFIG — the config key is the
+  bare hostname, the form `docker login <host>` writes.
+  """
+  let dockerConfig(registry: String!, username: String!, password: Secret!): File! {
+    container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "bash"])
+      .withEnvVariable("REGISTRY_HOSTNAME", registry)
+      .withEnvVariable("REGISTRY_USERNAME", username)
+      .withSecretVariable("REGISTRY_PASSWORD", password)
+      # the password rides an env var into this exec; no set -x here
+      .withExec(["bash", "-c", ```sh
+set -euo pipefail
+mkdir -p /docker
+auth=$(printf '%s' "$REGISTRY_USERNAME:$REGISTRY_PASSWORD" | base64 -w0)
+printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker/config.json
+```])
+      .directory("/docker")
+      .file("config.json")
+  }
+
+  """
+  The pinned cosign container. Distroless — no shell; every cosign
+  op runs it by direct argv.
+  """
+  let cosign: Container! {
+    container
+      .from("ghcr.io/sigstore/cosign/cosign:v2.6.1@sha256:68839b7f13dac5a6744a5d8818e984dd39183374e37855c19e14d623d9bc9037")
+      .withEntrypoint([])
+  }
+
+  """
+  The cosign container bound to a local registry service over plain
+  HTTP. Both cosign allow-envs are set; the per-command flags below
+  do the actual allowing (v2.6.1 wants --allow-http-registry on the
+  write path and --allow-insecure-registry on the read path).
+  """
+  let cosignLocal(service: Service!): Container! {
+    self.cosign
+      .withEnvVariable("COSIGN_ALLOW_HTTP_REGISTRY", "true")
+      .withEnvVariable("COSIGN_ALLOW_INSECURE_REGISTRY", "true")
+      .withServiceBinding("registry", service)
+  }
+
+  """
+  The pinned trivy container with the shared vulnerability database
+  cache.
+  """
+  let trivy: Container! {
+    container
+      .from("aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb")
+      .withMountedCache("/var/lib/trivy", cacheVolume("registry-trivy-db"))
+  }
+
+  """
+  The pinned syft container.
+  """
+  let syft: Container! {
+    container
+      .from("ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03")
+  }
+
+  """
+  Push one platform-variant set under one tag and return the pushed
+  digest. registry is the bare hostname (ghcr.io), repository the
+  path under it (owner/name). Pushing the same variants again under
+  another tag re-uploads nothing — call once per tag (the release
+  shape is <version>, latest, sha-<short revision>).
+
+  The old buildx --sbom=true attestation has no dagger equivalent:
+  publish ships plain images; sbom + attest cover the supply chain.
+  """
+  publish(
+    registry: String!,
+    repository: String!,
+    tag: String!,
+    primary: Container!,
+    variants: [Container!]! = [],
+    username: String!,
+    password: Secret!,
+  ): String! {
+    primary
+      .withRegistryAuth(registry, username, password)
+      .publish(`${registry}/${repository}:${tag}`, platformVariants: variants)
+  }
+
+  """
+  Sign a pushed image ref with cosign. The key loads from
+  COSIGN_PRIVATE_KEY (env://); registry auth comes from the mounted
+  DOCKER_CONFIG. recursive signs the index children too — for a
+  manifest-list ref, the signatures cover each platform's manifest.
+  """
+  sign(
+    ref: String!,
+    registry: String!,
+    username: String!,
+    password: Secret!,
+    cosignKey: Secret!,
+    recursive: Boolean! = false,
+  ): Void {
+    self.cosign
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
+      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withExec(
+        if (recursive) {
+          ["/ko-app/cosign", "sign", "--recursive", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", ref]
+        } else {
+          ["/ko-app/cosign", "sign", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", ref]
+        },
+      )
+      .sync
+    null
+  }
+
+  """
+  Sign a pushed image ref on the local registry service. Plain
+  HTTP flags, and tlog upload is off — a probe registry has no
+  rekor.
+  """
+  signLocal(ref: String!, service: Service!, cosignKey: Secret!, recursive: Boolean! = false): Void {
+    self.cosignLocal(service)
+      .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
+      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withExec(
+        if (recursive) {
+          ["/ko-app/cosign", "sign", "--allow-http-registry", "--recursive", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--tlog-upload=false", ref]
+        } else {
+          ["/ko-app/cosign", "sign", "--allow-http-registry", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--tlog-upload=false", ref]
+        },
+      )
+      .sync
+    null
+  }
+
+  """
+  Verify a pushed image's signature against the public key. No
+  --insecure-ignore-tlog: the CI-signed signature carries its rekor
+  bundle, so verification checks it like the old justfile recipes
+  did.
+  """
+  verify(ref: String!, registry: String!, username: String!, password: Secret!, cosignPub: Secret!): Void {
+    self.cosign
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withSecretVariable("COSIGN_PUBLIC_KEY", cosignPub)
+      .withExec(["/ko-app/cosign", "verify", "--key", "env://COSIGN_PUBLIC_KEY", ref])
+      .sync
+    null
+  }
+
+  """
+  Verify a pushed image's signature on the local registry service,
+  ignoring the transparency log the local sign never wrote.
+  """
+  verifyLocal(ref: String!, service: Service!, cosignPub: Secret!): Void {
+    self.cosignLocal(service)
+      .withSecretVariable("COSIGN_PUBLIC_KEY", cosignPub)
+      .withExec(["/ko-app/cosign", "verify", "--allow-insecure-registry", "--insecure-ignore-tlog", "--key", "env://COSIGN_PUBLIC_KEY", ref])
+      .sync
+    null
+  }
+
+  """
+  Verify the attestation a pushed image carries, against the public
+  key, with its rekor bundle checked.
+  """
+  verifyAttestation(ref: String!, registry: String!, username: String!, password: Secret!, cosignPub: Secret!): Void {
+    self.cosign
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withSecretVariable("COSIGN_PUBLIC_KEY", cosignPub)
+      .withExec(["/ko-app/cosign", "verify-attestation", "--key", "env://COSIGN_PUBLIC_KEY", ref])
+      .sync
+    null
+  }
+
+  """
+  Verify a pushed image's attestation on the local registry service.
+  """
+  verifyAttestationLocal(ref: String!, service: Service!, cosignPub: Secret!): Void {
+    self.cosignLocal(service)
+      .withSecretVariable("COSIGN_PUBLIC_KEY", cosignPub)
+      .withExec(["/ko-app/cosign", "verify-attestation", "--allow-insecure-registry", "--insecure-ignore-tlog", "--key", "env://COSIGN_PUBLIC_KEY", ref])
+      .sync
+    null
+  }
+
+  """
+  Scan a pushed image with trivy and fail on findings at or above
+  severity (default HIGH,CRITICAL). platform pins the manifest the
+  scan pulls when ref is a manifest list ("linux/amd64"); leave it
+  empty for a single-platform image. ignoreFile is the repo's
+  .trivyignore; pass an empty file when you have none.
+  """
+  scan(
+    ref: String!,
+    registry: String!,
+    username: String!,
+    password: Secret!,
+    ignoreFile: File!,
+    severity: String! = "HIGH,CRITICAL",
+    platform: String! = "",
+  ): Void {
+    let platformPart = if (platform == "") { "" } else { `--platform ${platform} ` }
+    self.trivy
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withMountedFile("/tmp/.trivyignore", ignoreFile)
+      .withEnvVariable("SEVERITY", severity)
+      .withEnvVariable("PLATFORM_PART", platformPart)
+      .withEnvVariable("REF", ref)
+      .withExec(["sh", "-c", ```sh
+set -euo pipefail
+trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed \
+  --ignorefile /tmp/.trivyignore --exit-code 1 --skip-version-check $PLATFORM_PART"$REF"
+```])
+      .sync
+    null
+  }
+
+  """
+  Scan a pushed image on the local registry service. --insecure
+  lets trivy speak plain HTTP.
+  """
+  scanLocal(
+    ref: String!,
+    service: Service!,
+    ignoreFile: File!,
+    severity: String! = "HIGH,CRITICAL",
+    platform: String! = "",
+  ): Void {
+    let platformPart = if (platform == "") { "" } else { `--platform ${platform} ` }
+    self.trivy
+      .withMountedFile("/tmp/.trivyignore", ignoreFile)
+      .withEnvVariable("SEVERITY", severity)
+      .withEnvVariable("PLATFORM_PART", platformPart)
+      .withEnvVariable("REF", ref)
+      .withServiceBinding("registry", service)
+      .withExec(["sh", "-c", ```sh
+set -euo pipefail
+trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed \
+  --ignorefile /tmp/.trivyignore --exit-code 1 --skip-version-check --insecure $PLATFORM_PART"$REF"
+```])
+      .sync
+    null
+  }
+
+  """
+  Generate an SPDX JSON SBOM for a pushed image with syft.
+  """
+  sbom(ref: String!, registry: String!, username: String!, password: Secret!): File! {
+    self.syft
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withExec(["/syft", `registry:${ref}`, "-o", "spdx-json=/sbom.spdx.json"])
+      .file("/sbom.spdx.json")
+  }
+
+  """
+  Generate an SPDX JSON SBOM for a pushed image on the local
+  registry service. SYFT_REGISTRY_INSECURE_USE_HTTP is the only way
+  syft speaks plain HTTP.
+  """
+  sbomLocal(ref: String!, service: Service!): File! {
+    self.syft
+      .withEnvVariable("SYFT_REGISTRY_INSECURE_USE_HTTP", "true")
+      .withServiceBinding("registry", service)
+      .withExec(["/syft", `registry:${ref}`, "-o", "spdx-json=/sbom.spdx.json"])
+      .file("/sbom.spdx.json")
+  }
+
+  """
+  Attach a predicate to a pushed image as a cosign attestation,
+  signed with the same key as sign. type is the cosign predicate type
+  (custom, spdxjson, cyclonedx, provenance, ...).
+  """
+  attest(
+    ref: String!,
+    registry: String!,
+    username: String!,
+    password: Secret!,
+    predicate: File!,
+    cosignKey: Secret!,
+    type: String! = "custom",
+  ): Void {
+    self.cosign
+      .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
+      .withEnvVariable("DOCKER_CONFIG", "/docker")
+      .withMountedFile("/tmp/predicate.json", predicate)
+      .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
+      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withExec(["/ko-app/cosign", "attest", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--type", type, "--predicate", "/tmp/predicate.json", ref])
+      .sync
+    null
+  }
+
+  """
+  Attach a predicate to a pushed image on the local registry
+  service, with tlog upload off.
+  """
+  attestLocal(
+    ref: String!,
+    service: Service!,
+    predicate: File!,
+    cosignKey: Secret!,
+    type: String! = "custom",
+  ): Void {
+    self.cosignLocal(service)
+      .withMountedFile("/tmp/predicate.json", predicate)
+      .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
+      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withExec(["/ko-app/cosign", "attest", "--allow-http-registry", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--tlog-upload=false", "--type", type, "--predicate", "/tmp/predicate.json", ref])
+      .sync
+    null
+  }
+}

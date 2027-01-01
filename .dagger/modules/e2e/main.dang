@@ -217,6 +217,31 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     run(clean.clippy)
     run(clean.test)
     run(clean.deny)
+    run(clean.lockfile)
+    null
+  }
+
+  """
+  The lockfile gate: a tree whose Cargo.lock matches its manifests
+  passes `lockfile`; bumping a manifest version without regenerating
+  the lock must fail it — the hand-edited-Cargo.toml regression the
+  gate exists for.
+  """
+  rustLockCheck: Void @check {
+    let lockedSource = container
+      .from("rust:1-trixie")
+      .withDirectory("/src", source.directory("testdata/rust/clean"))
+      .withWorkdir("/src")
+      .withExec(["cargo", "generate-lockfile"])
+      .directory("/src")
+    let stale = container
+      .from("rust:1-trixie")
+      .withDirectory("/src", lockedSource)
+      .withWorkdir("/src")
+      .withExec(["sed", "-i", "s/version = \"0.1.0\"/version = \"0.2.0\"/", "Cargo.toml"])
+      .directory("/src")
+    run(rust(ws: lockedSource.asWorkspace).lockfile)
+    assert(failure(rust(ws: stale.asWorkspace).lockfile) != "unexpected success", "lockfile gate accepted a stale Cargo.lock")
     null
   }
 
@@ -283,6 +308,64 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     assert(failure(docker(ws: fixture("testdata/docker/bad")).build) != "unexpected success", "docker build accepted a failing Dockerfile")
     run(docker(ws: fixture("testdata/docker/clean")).build)
     run(docker(ws: fixture("testdata/docker/clean"), dockerfile: "").build)
+    null
+  }
+
+  """
+  registry: the full local-registry loop — seed a registry:2 service,
+  sbom, sign, verify, attest, verify-attestation, then scan: the
+  unfiltered alpine seed must fail the severity gate, and the same
+  scan with a runtime-harvested ignorefile must pass (the harvest is
+  how the ignoreFile parameter gets proven without pinning CVE ids
+  that drift as the trivy database grows).
+  """
+  registryCheck: Void @check {
+    let svc = container
+      .from("registry:2")
+      .withExposedPort(5000)
+      .withMountedCache("/var/lib/registry", cacheVolume("e2e-registry"))
+      .asService
+    # the registry cache volume does not survive across dagger
+    # sessions, so the check seeds its own image every run
+    container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "skopeo"])
+      .withServiceBinding("registry", svc)
+      .withExec(["sh", "-c", "skopeo copy --dest-tls-verify=false --override-os linux --override-arch amd64 docker://docker.io/library/alpine:3.22.1 docker://registry:5000/e2e/app:v1"])
+      .sync
+    let reg = registry()
+    let ref = "registry:5000/e2e/app:v1"
+    let keypair = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "cosign"])
+      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withExec(["sh", "-c", "mkdir -p /keys && cosign generate-key-pair --output-key-prefix /keys/cosign"])
+    let key = setSecret(name: "e2e-cosign-key", plaintext: keypair.file("/keys/cosign.key").contents())
+    let pub = setSecret(name: "e2e-cosign-pub", plaintext: keypair.file("/keys/cosign.pub").contents())
+    let emptyIgnore = directory().withNewFile("ignore", "").file("ignore")
+    let sbomFile = reg.sbomLocal(ref, svc)
+    assert(sbomFile.contents() != "", "syft produced an empty SBOM")
+    reg.signLocal(ref, svc, key)
+    reg.verifyLocal(ref, svc, pub)
+    reg.attestLocal(ref, svc, directory().withNewFile("predicate.json", `{"builder": "e2e"}`).file("predicate.json"), key)
+    reg.verifyAttestationLocal(ref, svc, pub)
+    # alpine 3.22.1 carries fixed-pending HIGH/CRITICAL findings, so
+    # the severity gate must trip; pinning the seed digest keeps that
+    # contract stable as the trivy database grows
+    let tripped = { reg.scanLocal(ref, svc, emptyIgnore); "unexpected success" } rescue {
+      err: Error! => err.message
+    }
+    assert(tripped != "unexpected success", "trivy scanned a dirty image clean")
+    # the pass-path: harvest the exact findings into an ignorefile and
+    # rescan — proves the ignoreFile plumbing without pinning CVE ids
+    let harvested = container
+      .from("aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb")
+      .withMountedCache("/var/lib/trivy", cacheVolume("registry-trivy-db"))
+      .withServiceBinding("registry", svc)
+      .withExec(["sh", "-c", "trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --format json --output /tmp/findings.json --skip-version-check --insecure registry:5000/e2e/app:v1"])
+      .withExec(["sh", "-c", `grep -o '"VulnerabilityID": *"[^"]*"' /tmp/findings.json | sed 's/.*: *"//;s/"$//' | sort -u > /tmp/ignore.txt`])
+      .file("/tmp/ignore.txt")
+    reg.scanLocal(ref, svc, harvested)
     null
   }
 }

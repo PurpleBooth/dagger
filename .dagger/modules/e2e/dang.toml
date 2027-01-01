@@ -36,3 +36,6 @@ source = "../../../modules/docker"
 
 [imports.Dagger.modules.playwrightBdd]
 source = "../../../modules/playwright-bdd"
+
+[imports.Dagger.modules.registry]
+source = "../../../modules/registry"

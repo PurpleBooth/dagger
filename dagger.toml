@@ -70,6 +70,10 @@ source = "./modules/vale"
 main = false
 check.skip = ["md", "rustComments"]
 
+[modules.registry]
+source = "./modules/registry"
+main = false
+
 # The e2e test runner — prettier's pattern: fixtures under testdata/,
 # assertions outside the tool modules' interfaces (ADR 0005).
 [modules.e2e]
