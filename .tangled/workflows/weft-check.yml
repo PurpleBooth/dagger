@@ -1,0 +1,7 @@
+# Pull-request pipeline: weft runs the repo's own `dagger check` (the
+# whole matrix, see dagger.toml and ADR 0005). Calls are not allowed on
+# pull_request, so there is nothing else to declare.
+engine: weft
+on:
+  pull_request: {}
+  manual: true
