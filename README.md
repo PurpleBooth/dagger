@@ -31,6 +31,7 @@ runs it alongside your own checks.
 | [keycloak](modules/keycloak) | Boot Keycloak with a test realm for OIDC integration tests |
 | [docker](modules/docker) | Build your container image as a CI check |
 | [playwright-bdd](modules/playwright-bdd) | Gherkin features via playwright-bdd: generate, merge, then run on the playwright runner |
+| [registry](modules/registry) | Push to the fleet registry, cosign, attest, SBOM, trivy-scan — or the whole loop against a local seeded registry |
 
 Deeper detail: [docs/MAP.md](docs/MAP.md) (system map) and
 [docs/adr/](docs/adr/) (decisions).

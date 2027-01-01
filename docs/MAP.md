@@ -22,11 +22,15 @@ knot mono-repo (this repo, source of truth)
 │   │                            real use
 │   ├── docker/                  Docker.image (the built container) · Docker.build
 │   │                            (the CI gate; skips when no Dockerfile configured)
+│   ├── registry/                Registry.publish · sign · attest · verify ·
+│   │                            verifyAttestation · sbom · scan (+ *Local twins
+│   │                            bound to a seeded registry.Service), e2e walks
+│   │                            the whole push-sign-tamper-verify loop
 │   └── playwright-bdd/           PlaywrightBdd.test — bddgen over the upstream
 │                                playwright runner (generate, merge, delegate)
 ├── testdata/                    fixtures — one bad/ and one clean/ case per tool
 │                                (sources, commit messages, config templates)
-├── .dagger/modules/e2e/         the test runner: imports the nine tools, asserts
+├── .dagger/modules/e2e/         the test runner: imports the tools, asserts
 │                                bad fails + clean passes (prettier's pattern)
 ├── .tangled/workflows/ci.yml    knot CI: `dagger check` + cog bump release
 └── .github/workflows/sync-mirror.yml   knot → mirror force-sync (daily + dispatch)
@@ -43,7 +47,7 @@ consumers                       pin modules/<name>@<tag> (ADR 0002); keep one
 
 | Store | What it holds | Owner |
 | --- | --- | --- |
-| repo tags (`vX.Y.Z`) | releases — repo-wide, not per-module | mono-repo |
+| repo tags (`<module>-vX.Y.Z`) | releases — one per changed module (`cog bump --auto`); consumers pin these | mono-repo |
 | `dagger.lock` | the exact pins a workspace resolves | every repo that wires the modules |
 | consumer `.dagger/` | generated wiring + vendored module copies; committed, drift gated by the `generate` check | consumers |
 | engine cache volumes (`rust-cargo-*`) | warm cargo dependency/target layers shared across consumers | the Dagger engine |
