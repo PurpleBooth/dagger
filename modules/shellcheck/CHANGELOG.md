@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## shellcheck-v0.2.1 - 2027-01-01
+#### Bug Fixes
+- (**shellcheck**) pass when no workflow steps are extracted - (6aa8b8c) - Billie Thompson
+
+- - -
+
 ## shellcheck-v0.1.0 - 2026-12-24
 #### Features
 - add the shellcheck module - (1dec0d0) - Billie Thompson
