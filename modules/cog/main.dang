@@ -27,7 +27,7 @@ type Cog {
     ```sh
 set -euxo pipefail
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl git
+apt-get install -y --no-install-recommends ca-certificates curl git openssh-client
 rm -rf /var/lib/apt/lists/*
 case $(uname -m) in
   x86_64) asset=cocogitto-7.0.0-x86_64-unknown-linux-musl.tar.gz; nested=x86_64-unknown-linux-musl/cog; want=e03938ff2c4c86d71c00c0f3284dbbe95c5ca76fe34a51f33e945c23010d59bb ;;
