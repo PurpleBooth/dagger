@@ -135,6 +135,10 @@ fi
 # looks dirty (" D dagger.lock") and cog refuses to commit. Restore
 # tracked files from the object store .git carries.
 git checkout -- .
+# weft (and any fetch-based clone) checks out detached, and cog.toml's
+# branch_whitelist only allows main — re-attach the branch so the bump
+# is allowed.
+git checkout -q -B "$BRANCH"
 if git describe --exact-match --tags >/dev/null 2>&1; then
   echo "release: HEAD already tagged — nothing to bump"
   exit 0
