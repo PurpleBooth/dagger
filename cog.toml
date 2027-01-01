@@ -41,3 +41,6 @@ path = "modules/playwright-bdd"
 
 [monorepo.packages.shellcheck]
 path = "modules/shellcheck"
+
+[monorepo.packages.registry]
+path = "modules/registry"
