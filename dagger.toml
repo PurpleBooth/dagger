@@ -84,3 +84,6 @@ source = "dagger.io/sdk/dang"
 
 [sdks.dang]
 module = "dang-sdk"
+
+[modules.dagger-skill]
+source = "dagger.io/skill"
