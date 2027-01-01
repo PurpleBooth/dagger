@@ -168,6 +168,12 @@ for path in sorted(glob.glob(".tangled/workflows/*.yml")):
 PY
 
         cd "$dir"
+        # Migrated repos run weft workflows (clone + calls, no steps),
+        # so the extraction can legitimately produce nothing.
+        if [ -z "$(ls -A)" ]; then
+          echo "no workflow steps to shellcheck"
+          exit 0
+        fi
         ok=1
         for f in *; do
           if ! shellcheck -x "$f"; then
