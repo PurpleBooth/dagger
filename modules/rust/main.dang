@@ -196,6 +196,19 @@ cargo-deny --version
   }
 
   """
+  Cargo.lock freshness gate: `cargo metadata --locked` fails when any
+  manifest change would move the lockfile, so a hand-edited Cargo.toml
+  with a stale lock dies here instead of in an unreproducible release
+  build.
+  """
+  lockfile: Void @check {
+    base
+      .withExec(["bash", "-c", "cargo metadata --locked --format-version 1 > /dev/null"])
+      .sync
+    null
+  }
+
+  """
   Apply the fixers and return the fixed tree: cargo fix first (rustc
   suggestions), then clippy --fix (lint suggestions), then cargo fmt
   (normalise). Nothing is written back automatically — the returned
