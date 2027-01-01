@@ -233,19 +233,16 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
     severity: String! = "HIGH,CRITICAL",
     platform: String! = "",
   ): Void {
-    let platformPart = if (platform == "") { "" } else { `--platform ${platform} ` }
+    let argv = if (platform == "") {
+      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", ref]
+    } else {
+      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--platform", platform, ref]
+    }
     self.trivy
       .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
       .withEnvVariable("DOCKER_CONFIG", "/docker")
       .withMountedFile("/tmp/.trivyignore", ignoreFile)
-      .withEnvVariable("SEVERITY", severity)
-      .withEnvVariable("PLATFORM_PART", platformPart)
-      .withEnvVariable("REF", ref)
-      .withExec(["sh", "-c", ```sh
-set -euo pipefail
-trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed \
-  --ignorefile /tmp/.trivyignore --exit-code 1 --skip-version-check $PLATFORM_PART"$REF"
-```])
+      .withExec(argv)
       .sync
     null
   }
@@ -261,18 +258,15 @@ trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed \
     severity: String! = "HIGH,CRITICAL",
     platform: String! = "",
   ): Void {
-    let platformPart = if (platform == "") { "" } else { `--platform ${platform} ` }
+    let argv = if (platform == "") {
+      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--insecure", ref]
+    } else {
+      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--insecure", "--platform", platform, ref]
+    }
     self.trivy
       .withMountedFile("/tmp/.trivyignore", ignoreFile)
-      .withEnvVariable("SEVERITY", severity)
-      .withEnvVariable("PLATFORM_PART", platformPart)
-      .withEnvVariable("REF", ref)
       .withServiceBinding("registry", service)
-      .withExec(["sh", "-c", ```sh
-set -euo pipefail
-trivy image --scanners vuln --severity "$SEVERITY" --ignore-unfixed \
-  --ignorefile /tmp/.trivyignore --exit-code 1 --skip-version-check --insecure $PLATFORM_PART"$REF"
-```])
+      .withExec(argv)
       .sync
     null
   }
