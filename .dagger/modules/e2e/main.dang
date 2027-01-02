@@ -524,6 +524,8 @@ printf 'Port 2222\nPermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthenti
       .withExec(["sh", "-c", "ssh-keyscan -p 2222 -t ed25519 remote 2>/dev/null | awk '{print \"[remote]:2222 \" $2 \" \" $3}'"])
       .stdout
       .trim(cutset: "\n")
+    let extraCogBox = cog(ws: seeded.asWorkspace).tool()
+      .withExec(["sh", "-c", "printf '#!/bin/sh\\necho extra-hook-ran\\n' > /usr/local/bin/custom-bump-hook && chmod +x /usr/local/bin/custom-bump-hook"])
     let cogOut = cog(ws: seeded.asWorkspace).bumpRelease(
       sshKey: privKey,
       authorName: "Release Bot",
@@ -533,8 +535,11 @@ printf 'Port 2222\nPermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthenti
       knownHosts: knownHostLine,
       svc: remoteHost,
       bindService: true,
+      extraToolContainer: extraCogBox,
+      useExtraToolContainer: true,
     )
     assert(cogOut.contains("0.2.0"), `expected bump to 0.2.0, got: ${cogOut}`)
+    assert(cogOut.contains("extra-hook-ran"), `expected custom pre_bump_hook binary in extraToolContainer to execute, got: ${cogOut}`)
     let verifyContainer = container
       .from("alpine:3.22.1")
       .withExec(["apk", "add", "--no-cache", "git", "openssh-client"])

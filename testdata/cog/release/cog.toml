@@ -5,7 +5,9 @@ tag_prefix = "v"
 from_latest_tag = true
 ignore_merge_commits = true
 branch_whitelist = ["main", "HEAD"]
-pre_bump_hooks = []
+pre_bump_hooks = [
+    "sh -c 'command -v custom-bump-hook >/dev/null && custom-bump-hook || true'",
+]
 post_bump_hooks = []
 pre_package_bump_hooks = []
 post_package_bump_hooks = []

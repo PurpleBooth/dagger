@@ -216,10 +216,16 @@ cargo-deny --version
 
   """
   RustSec advisories + licence allowlist via cargo-deny; the repo's
-  own deny.toml scopes it.
+  own deny.toml scopes it. Shares the fleet `cargo-advisory-dbs` cache
+  volume alongside `rust-cargo-*`.
   """
   deny: Void @check {
     denyTool
+      .withMountedCache(
+        path: "/usr/local/cargo/advisory-dbs",
+        cache: cacheVolume("cargo-advisory-dbs"),
+        sharing: CacheSharingMode.LOCKED,
+      )
       .withExec(["cargo", "deny", "--workspace", "check", "--hide-inclusion-graph"])
       .sync
     null

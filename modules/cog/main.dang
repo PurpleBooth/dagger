@@ -58,7 +58,15 @@ cog --version
   """
   The check container: tool + the repo at /src.
   """
-  let tool: Container! {
+  """
+  The cocogitto base container (`debian:bookworm-slim` with pinned,
+  sha256-verified `cog 7.0.0`, git, openssh-client and curl) with
+  `source` mounted at `/src`. Consumers whose `cog.toml`
+  `pre_bump_hooks`/`post_bump_hooks` shell out to extra CLIs compose on
+  top of `cog.tool` or pass a custom container via `bumpRelease`'s
+  `extraToolContainer` argument.
+  """
+  tool: Container! {
     base
       .withDirectory("/src", source)
       .withWorkdir("/src")
@@ -113,8 +121,17 @@ cog --version
     knownHosts: String! = "",
     svc: Service! = container.from("alpine:3.22.1").withDefaultArgs(["sleep", "infinity"]).asService,
     bindService: Boolean! = false,
+    extraToolContainer: Container! = container.from("debian:bookworm-slim"),
+    useExtraToolContainer: Boolean! = false,
   ): String! {
-    let baseTool = tool
+    let box = if (useExtraToolContainer) {
+      extraToolContainer
+        .withDirectory("/src", source)
+        .withWorkdir("/src")
+    } else {
+      tool
+    }
+    let baseTool = box
       .withSecretVariable("SSH_KEY", sshKey)
       .withEnvVariable("GIT_NAME", authorName)
       .withEnvVariable("GIT_EMAIL", authorEmail)
