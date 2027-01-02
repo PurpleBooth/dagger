@@ -246,7 +246,10 @@ rm -rf /var/lib/apt/lists/*
       cleaned
     }
     if (extraComponents.length > 0) {
-      withAudit.withExec(["rustup", "component", "add"] + extraComponents)
+      withAudit.withExec([
+        "bash", "-c",
+        `rustup toolchain install && rustup component add ${extraComponents.join(" ")}`,
+      ])
     } else {
       withAudit
     }
