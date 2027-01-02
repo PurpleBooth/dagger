@@ -358,6 +358,21 @@ cargo-audit --version
   }
 
   """
+  Composite `@check` for standard Rust repos: runs `lockfile`, `fmt`,
+  `clippy`, and `test` (honouring `excludeMembers` / `excludePackages`).
+  Consumers keep `[modules.rust] main = false` and skip the individual
+  raw checks so `dagger check` runs `Rust.standard` without pulling in
+  `deny`, `audit`, `workspaceBuild`, or `fixAll` unless explicitly wanted.
+  """
+  standard: Void @check {
+    lockfile()
+    fmt()
+    clippy()
+    test()
+    null
+  }
+
+  """
   RustSec advisories + licence allowlist via cargo-deny; the repo's
   own deny.toml scopes it. Shares the fleet `cargo-advisory-dbs` cache
   volume alongside `rust-cargo-*`.

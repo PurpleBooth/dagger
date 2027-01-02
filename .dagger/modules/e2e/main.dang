@@ -630,6 +630,7 @@ edition = "2021"
     r.fmt()
     r.clippy()
     r.test()
+    r.standard()
     r.workspaceBuild()
     # Confirm firmware/ was actually stripped from /src.
     let entries = r.toolchain().directory("/src").entries("/").join(",")

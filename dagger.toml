@@ -12,7 +12,7 @@
 [modules.rust]
 source = "./modules/rust"
 main = false
-check.skip = ["fmt", "clippy", "test", "deny", "fixAll", "lockfile"]
+check.skip = ["fmt", "clippy", "test", "deny", "audit", "workspaceBuild", "fixAll", "lockfile", "standard"]
 
 [modules.cog]
 source = "./modules/cog"
