@@ -370,7 +370,11 @@ cargo-audit --version
   workspaceBuild: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "build"] + excludeFlags
+      if (excludePackages.length > 0) {
+        ["cargo", "build", "--workspace"] + excludeFlags
+      } else {
+        ["cargo", "build"]
+      }
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
