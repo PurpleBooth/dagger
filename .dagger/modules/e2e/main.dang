@@ -576,4 +576,61 @@ git -C /check tag -v v0.2.0
     assert(rerunOut.contains("already tagged"), `expected idempotent skip on tagged HEAD, got: ${rerunOut}`)
     null
   }
+
+  """
+  Verify `rust`'s `excludeMembers`, `excludePackages`,
+  `extraComponents`, `workspaceBuild`, and `audit` checks over a
+  synthetic two-crate workspace where `firmware` is broken and
+  stripped and `skipped` fails if compiled.
+  """
+  rustExcludeAndAuditCheck(): Void {
+    let rootToml = """
+[workspace]
+resolver = "2"
+members = ["okpkg", "skipped", "firmware"]
+"""
+    let okToml = """
+[package]
+name = "okpkg"
+version = "0.1.0"
+edition = "2021"
+"""
+    let okLib = "pub fn add(a: i32, b: i32) -> i32 { a + b }\n#[cfg(test)]\nmod t { #[test] fn works() { assert_eq!(super::add(2, 3), 5); } }\n"
+    let skippedToml = """
+[package]
+name = "skipped"
+version = "0.1.0"
+edition = "2021"
+"""
+    let skippedLib = "compile_error!(\"must be excluded\");\n"
+    let fwToml = """
+[package]
+name = "firmware"
+version = "0.1.0"
+edition = "2021"
+"""
+    let fwLib = "this is not valid rust syntax {{{\n"
+
+    let wsDir = directory()
+      .withNewFile("Cargo.toml", rootToml)
+      .withNewFile("okpkg/Cargo.toml", okToml)
+      .withNewFile("okpkg/src/lib.rs", okLib)
+      .withNewFile("skipped/Cargo.toml", skippedToml)
+      .withNewFile("skipped/src/lib.rs", skippedLib)
+      .withNewFile("firmware/Cargo.toml", fwToml)
+      .withNewFile("firmware/src/lib.rs", fwLib)
+
+    let r = rust(
+      ws: wsDir.asWorkspace,
+      excludeMembers: ["firmware"],
+      excludePackages: ["skipped"],
+      extraComponents: ["rustfmt"],
+    )
+    r.lockfile()
+    r.fmt()
+    r.clippy()
+    r.test()
+    r.workspaceBuild()
+    null
+  }
 }

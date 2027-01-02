@@ -35,11 +35,29 @@ extra surface:
   builds run into `/target` via `CARGO_TARGET_DIR`, keeping local
   build output off the wire; pass a custom list to add `node_modules`
   or other ignored directories.
+- `excludePackages` — workspace package names passed as `--exclude`
+  to `clippy`, `test`, and `build` (e.g. a crate whose tests require a
+  kernel feature the CI runner lacks).
+- `excludeMembers` — workspace member directories removed from `/src`
+  before cargo runs, so embedded cross-only crates never enter host
+  workspace resolution.
+- `extraComponents` — extra `rustup component add` targets installed
+  after mounting `/src` when a repository pins an older channel in
+  `rust-toolchain.toml`.
 - `toolchain` — exposes the pre-warmed `rust:1-trixie` container
   (with `/src`, `CARGO_TARGET_DIR=/target`, and the shared
   `rust-cargo-*` `LOCKED` cache volumes) so repo-local CI modules can
   compose release hooks and custom steps on top of it.
+- `workspaceBuild` — `@check` running `cargo build --workspace`
+  (respecting `excludeMembers` and `excludePackages`).
+- `audit` — `@check` running sha256-verified `cargo-audit` against
+  the shared `cargo-advisory-dbs` cache volume (works without a
+  `deny.toml`).
 - `clippyTargets` — extra targets to clippy once each, e.g.
-  `["wasm32-unknown-unknown"]`.
+  `["wasm32-unknown-unknown"]` (supports `clippyTargetFeatures`,
+  `clippyTargetNoDefaultFeatures`, `clippyTargetLib`,
+  `clippyTargetPackages`, `clippyTargetAllTargets`).
+- `leptosToolVersion` — unlocks the cargo-leptos build/serve plumbing
+  (`rust.leptos`, `rust.build`, `rust.serve`)."wasm32-unknown-unknown"]`.
 - `leptosToolVersion` — unlocks the cargo-leptos build/serve plumbing
   (`rust.leptos`, `rust.build`, `rust.serve`).

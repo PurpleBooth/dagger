@@ -96,8 +96,33 @@ type Rust {
     directories.
     """
     exclude: [String!]! = ["target"],
+    """
+    Workspace packages to exclude from `clippy`, `test`, and `build`
+    (each entry becomes `--exclude <pkg>`). Use when one member cannot
+    run on the CI kernel or needs an out-of-band SDK (e.g. Landlock
+    sandbox tests or ESP-IDF firmware crates).
+    """
+    excludePackages: [String!]! = [],
+    """
+    Workspace directories whose `Cargo.toml` members are stripped from
+    the mounted workspace before cargo runs, so embedded cross-only
+    crates never enter `cargo metadata` or `--workspace` resolution on
+    the host toolchain.
+    """
+    excludeMembers: [String!]! = [],
+    """
+    Extra rustup components to install after mounting `/src` when a
+    repo pins a custom channel via `rust-toolchain.toml` (which causes
+    `rust:1-trixie`'s minimal rustup profile to auto-download a
+    toolchain without `rustfmt`/`clippy`). Leave empty on standard
+    workspaces so the base layer stays shared with every consumer.
+    """
+    extraComponents: [String!]! = [],
   ) {
     self.source = ws.directory("/", exclude: exclude)
+    self.excludePackages = excludePackages
+    self.excludeMembers = excludeMembers
+    self.extraComponents = extraComponents
     self.clippyTargets = clippyTargets
     self.clippyTargetFeatures = clippyTargetFeatures
     self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
@@ -109,8 +134,45 @@ type Rust {
     self
   }
 
+  """
+  Workspace packages excluded from `clippy`, `test`, and `build`.
+  """
+  excludePackages: [String!]!
+
+  """
+  Workspace member directories stripped from `/src` before cargo runs.
+  """
+  excludeMembers: [String!]!
+
+  """
+  Extra rustup components installed after mounting `/src`.
+  """
+  extraComponents: [String!]!
+
+  let stripDirs(c: Container!, paths: [String!]!, idx: Int!): Container! {
+    if (idx >= paths.length) {
+      c
+    } else {
+      let p = paths[idx] ?? ""
+      stripDirs(
+        c: c.withoutDirectory("/src/" + p.trimPrefix("/").trimSuffix("/")),
+        paths: paths,
+        idx: idx + 1,
+      )
+    }
+  }
+
+  let joinPairs(acc: [String!]!, pkgs: [String!]!, idx: Int!): [String!]! {
+    if (idx >= pkgs.length) {
+      acc
+    } else {
+      let p = pkgs[idx] ?? ""
+      joinPairs(acc: acc + ["--exclude", p], pkgs: pkgs, idx: idx + 1)
+    }
+  }
+
   let base: Container! {
-    container
+    let raw = container
       .from("rust:1-trixie")
       .withExec(["bash", "-c", ```sh
 apt-get update
@@ -142,9 +204,15 @@ rm -rf /var/lib/apt/lists/*
         cache: cacheVolume("rust-cargo-target"),
         sharing: CacheSharingMode.LOCKED,
       )
+    let mounted = stripDirs(c: raw, paths: excludeMembers, idx: 0)
       .withDirectory("/src", source)
       .withWorkdir("/src")
       .withEnvVariable("CARGO_TARGET_DIR", "/target")
+    if (extraComponents.length > 0) {
+      mounted.withExec(["rustup", "component", "add"] + extraComponents)
+    } else {
+      mounted
+    }
   }
 
   """
@@ -185,6 +253,38 @@ cargo-deny --version
   }
 
   """
+  cargo-audit install layer: pinned release asset, sha256-verified,
+  sharing the fleet `cargo-advisory-dbs` cache volume so both push
+  checks and scheduled audit workflows reuse one advisory database.
+  """
+  let auditTool: Container! {
+    base
+      .withMountedCache(
+        path: "/usr/local/cargo/advisory-dbs",
+        cache: cacheVolume("cargo-advisory-dbs"),
+        sharing: CacheSharingMode.LOCKED,
+      )
+      .withExec(["bash", "-c", ```sh
+set -euxo pipefail
+case $(uname -m) in
+  x86_64) asset=cargo-audit-x86_64-unknown-linux-musl-v0.22.1.tgz; want=c32506f338bdcdaef5a17fb9f33abb6ecf9561324cfd34237fd335f9283a1eab ;;
+  aarch64) asset=cargo-audit-aarch64-unknown-linux-gnu-v0.22.1.tgz; want=4c8df835ee484441bd2c8c6bcac28c4ce4b4058ba9e7477cb9e0012fe7769f66 ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+curl -sfL --retry 3 --retry-all-errors "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.1/$asset" -o /tmp/cargo-audit.asset
+echo "$want  /tmp/cargo-audit.asset" | sha256sum -c -
+mkdir -p /tmp/cax && tar -xzf /tmp/cargo-audit.asset -C /tmp/cax
+install -m 0755 /tmp/cax/cargo-audit-*/cargo-audit /usr/local/bin/cargo-audit
+rm -rf /tmp/cargo-audit.asset /tmp/cax
+cargo-audit --version
+```])
+  }
+
+  let excludeFlags: [String!]! {
+    joinPairs(acc: [], pkgs: excludePackages, idx: 0)
+  }
+
+  """
   cargo fmt --all --check over the workspace.
   """
   fmt: Void @check {
@@ -199,7 +299,7 @@ cargo-deny --version
   """
   clippy: Void @check {
     base
-      .withExec(["cargo", "clippy", "--workspace", "--all-targets", "--", "-D", "warnings"])
+      .withExec(["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"])
       .sync
     null
   }
@@ -209,7 +309,18 @@ cargo-deny --version
   """
   test: Void @check {
     base
-      .withExec(["cargo", "test", "--workspace"])
+      .withExec(["cargo", "test", "--workspace"] + excludeFlags)
+      .sync
+    null
+  }
+
+  """
+  Build the workspace (respecting `excludeMembers` and
+  `excludePackages`).
+  """
+  workspaceBuild: Void @check {
+    base
+      .withExec(["cargo", "build", "--workspace"] + excludeFlags)
       .sync
     null
   }
@@ -227,6 +338,17 @@ cargo-deny --version
         sharing: CacheSharingMode.LOCKED,
       )
       .withExec(["cargo", "deny", "--workspace", "check", "--hide-inclusion-graph"])
+      .sync
+    null
+  }
+
+  """
+  RustSec advisory gate via `cargo-audit` (works without a
+  `deny.toml`), sharing the fleet `cargo-advisory-dbs` cache volume.
+  """
+  audit: Void @check {
+    auditTool
+      .withExec(["cargo-audit", "audit"])
       .sync
     null
   }
