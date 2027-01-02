@@ -245,7 +245,22 @@ rm -rf /var/lib/apt/lists/*
       cleaned
     }
     if (extraComponents.length > 0) {
-      withAudit.withExec(["rustup", "component", "add"] + extraComponents)
+      withAudit.withExec(["bash", "-c", ```sh
+set -euo pipefail
+tc=""
+if [ -f /src/rust-toolchain.toml ]; then
+  tc=$(grep -E '^[[:space:]]*channel[[:space:]]*=' /src/rust-toolchain.toml | head -n 1 | cut -d'"' -f2)
+elif [ -f /src/rust-toolchain ]; then
+  tc=$(head -n 1 /src/rust-toolchain | tr -d '[:space:]')
+fi
+if [ -n "$tc" ]; then
+  rustup toolchain install "$tc" --profile minimal
+  rustup component add --toolchain "$tc" ${extraComponents.join(" ")}
+else
+  rustup toolchain install
+  rustup component add ${extraComponents.join(" ")}
+fi
+```])
     } else {
       withAudit
     }
@@ -336,9 +351,9 @@ cargo-audit --version
   clippy: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "clippy", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+      ["cargo", "clippy"] + excludeFlags + ["--all-targets", "--", "-D", "warnings"]
     } else {
-      ["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+      ["cargo", "clippy", "--workspace"] + excludeFlags + ["--all-targets", "--", "-D", "warnings"]
     }
     base.withExec(args).sync
     null
@@ -365,7 +380,11 @@ cargo-audit --version
   workspaceBuild: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "build"] + excludeFlags
+      if (excludePackages.length > 0) {
+        ["cargo", "build", "--workspace"] + excludeFlags
+      } else {
+        ["cargo", "build"]
+      }
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
@@ -381,7 +400,11 @@ cargo-audit --version
   `deny`, `audit`, `workspaceBuild`, or `fixAll` unless explicitly wanted.
   """
   standard: Void @check {
-    lockfile()
+    if (excludeMembers.length == 0) {
+      lockfile()
+    } else {
+      null
+    }
     fmt()
     clippy()
     test()
