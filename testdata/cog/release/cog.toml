@@ -1,0 +1,15 @@
+# Single-repo cocogitto config used by the e2e cogBumpReleaseCheck
+# fixture: keeps post_bump_hooks empty so the test stays fast and
+# independent of remote network state.
+tag_prefix = "v"
+from_latest_tag = true
+ignore_merge_commits = true
+branch_whitelist = ["main", "HEAD"]
+pre_bump_hooks = []
+post_bump_hooks = []
+pre_package_bump_hooks = []
+post_package_bump_hooks = []
+
+[git_hooks]
+
+[commit_types]

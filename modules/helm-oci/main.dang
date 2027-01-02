@@ -1,0 +1,124 @@
+"""
+Lint, guard, package, and push Helm charts to an OCI registry using
+digest-checked upstream Helm 3.19.0 tarballs — no third-party Helm
+image trust required.
+"""
+type HelmOci {
+  let ws: Workspace!
+  let helmVersion: String!
+
+  new(
+    ws: Workspace!,
+    helmVersion: String! = "3.19.0",
+  ) {
+    self.ws = ws
+    self.helmVersion = helmVersion
+    self
+  }
+
+  let base: Container! {
+    container.from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "bash", "curl", "git", "yq"])
+      .withEnvVariable("HELM_VERSION", self.helmVersion)
+      .withExec(["bash", "-c", ```sh
+set -euxo pipefail
+case $(uname -m) in
+  x86_64) triple=linux-amd64; helmSum=a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496 ;;
+  aarch64) triple=linux-arm64; helmSum=440cf7add0aee27ebc93fada965523c1dc2e0ab340d4348da2215737fc0d76ad ;;
+  *) echo unsupported-arch; exit 1 ;;
+esac
+curl -fsSL --retry 3 --retry-all-errors "https://get.helm.sh/helm-v$HELM_VERSION-$triple.tar.gz" -o /tmp/helm.tgz
+echo "$helmSum  /tmp/helm.tgz" | sha256sum -c -
+tar -xzf /tmp/helm.tgz -C /tmp
+mv "/tmp/$triple/helm" /usr/local/bin/helm
+rm -rf /tmp/helm.tgz "/tmp/$triple"
+helm version --short
+```])
+      .sync
+  }
+
+  helm: Container! {
+    base
+  }
+
+  """
+  Optional Chart.yaml version guard: when expectedTag is non-empty,
+  verify version and appVersion match it (stripping a leading `v`).
+  """
+  guard(chartPath: String!, expectedTag: String! = ""): Void {
+    if (expectedTag == "") {
+      null
+    } else {
+      let chart = self.ws.directory(chartPath)
+      self.base
+        .withMountedDirectory("/chart", chart)
+        .withEnvVariable("EXPECTED_TAG", expectedTag)
+        .withExec(["bash", "-c", ```sh
+set -euo pipefail
+want=$(printf '%s' "$EXPECTED_TAG" | sed 's/^v//')
+chart_ver=$(yq -r '.version' /chart/Chart.yaml)
+app_ver=$(yq -r '.appVersion' /chart/Chart.yaml)
+if [ "$chart_ver" != "$want" ]; then
+  echo "Chart.yaml version ($chart_ver) != tag ($want)" >&2
+  exit 1
+fi
+if [ "$app_ver" != "$want" ]; then
+  echo "Chart.yaml appVersion ($app_ver) != tag ($want)" >&2
+  exit 1
+fi
+```])
+        .sync
+      null
+    }
+  }
+
+  """
+  Guard Chart.yaml version/appVersion against expectedTag, lint, and
+  package the chart into a `.tgz` File.
+  """
+  package(chartPath: String!, expectedTag: String! = ""): File! {
+    self.guard(chartPath: chartPath, expectedTag: expectedTag)
+    let chart = self.ws.directory(chartPath)
+    self.base
+      .withMountedDirectory("/chart", chart)
+      .withExec(["helm", "lint", "/chart"])
+      .withExec(["helm", "package", "/chart", "--destination", "/dist"])
+      .withExec(["sh", "-c", "set -eu; mv /dist/*.tgz /dist/chart.tgz"])
+      .file("/dist/chart.tgz")
+  }
+
+  """
+  Guard Chart.yaml version/appVersion against expectedTag, lint,
+  package, and push the chart to oci://<registry>/<repository>.
+  Runs completely engine-side: the chart bytes never round-trip
+  through the Dagger client.
+  """
+  pushOci(
+    chartPath: String!,
+    registry: String!,
+    repository: String!,
+    username: String!,
+    password: Secret!,
+    expectedTag: String! = "",
+    plainHttp: Boolean! = false,
+  ): Void {
+    let tgz = self.package(chartPath: chartPath, expectedTag: expectedTag)
+    let loginFlags = if (plainHttp) { "--plain-http" } else { "" }
+    let pushFlags = if (plainHttp) { "--plain-http" } else { "" }
+    self.base
+      .withMountedFile("/dist/chart.tgz", tgz)
+      .withEnvVariable("REGISTRY", registry)
+      .withEnvVariable("REPOSITORY", repository)
+      .withEnvVariable("HELM_USER", username)
+      .withEnvVariable("LOGIN_FLAGS", loginFlags)
+      .withEnvVariable("PUSH_FLAGS", pushFlags)
+      .withSecretVariable("HELM_PASSWORD", password)
+      .withExec(["bash", "-c", """
+set -euo pipefail
+printf '%s' "$HELM_PASSWORD" | helm registry login "$REGISTRY" --username "$HELM_USER" --password-stdin $LOGIN_FLAGS
+helm push /dist/chart.tgz "oci://$REGISTRY/$REPOSITORY" $PUSH_FLAGS
+"""])
+      .sync
+    null
+  }
+}

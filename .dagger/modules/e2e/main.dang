@@ -68,14 +68,23 @@ type E2e {
   everything else.
   """
   let gitRepo(base: Container!): Directory! {
+    gitRepoTagged(base: base, tag: "")
+  }
+
+  let gitRepoTagged(base: Container!, tag: String!): Directory! {
     base
       .withWorkdir("/src")
+      .withEnvVariable("INIT_TAG", tag)
       .withExec(["sh", "-c", ```sh
-git init -q
+set -eu
+git init -q -b main
 git config user.email t@t.invalid
 git config user.name t
 git add -A
 git commit -qF message.txt
+if [ -n "$INIT_TAG" ]; then
+  git tag -a "$INIT_TAG" -m "Release $INIT_TAG"
+fi
 ```])
       .directory("/src")
   }
@@ -302,13 +311,42 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   }
 
   """
+  helm-oci: version guard rejects mismatched tag and accepts matching
+  tag; package + OCI push round-trips against registry:2.
+  """
+  helmOciCheck: Void @check {
+    let regPass = setSecret(name: "e2e-helm-oci-pass", plaintext: "test-pass")
+    let ho = helmOci(ws: fixture("testdata/helm-unit/oci"))
+    let badGuard = { ho.guard(chartPath: "", expectedTag: "v9.9.9"); "unexpected success" } rescue {
+      err: Error! => err.message
+    }
+    assert(badGuard != "unexpected success", "helm-oci guard accepted a mismatched tag")
+    ho.guard(chartPath: "", expectedTag: "v0.1.0")
+    let packaged = ho.package(chartPath: "", expectedTag: "v0.1.0")
+    let svc = container
+      .from("registry:2")
+      .withEnvVariable("REGISTRY_HTTP_ADDR", "0.0.0.0:5000")
+      .withExposedPort(5000)
+      .asService
+    ho.helm
+      .withMountedFile("/dist/chart.tgz", packaged)
+      .withSecretVariable("HELM_PASSWORD", regPass)
+      .withServiceBinding("registry", svc)
+      .withExec(["sh", "-c", "set -eu; printf '%s' \"$HELM_PASSWORD\" | helm registry login registry:5000 --username ci --password-stdin --plain-http; helm push /dist/chart.tgz oci://registry:5000/charts --plain-http; helm show chart oci://registry:5000/charts/e2e-chart --version 0.1.0 --plain-http | grep -q 'name: e2e-chart'"])
+      .sync
+    null
+  }
+
+  """
   keycloak: a malformed realm must fail the smoke fast; a clean realm
   must boot, import and answer its discovery document.
   """
   keycloakCheck: Void @check {
-    let bad = keycloak(realmImport: fixture("testdata/keycloak/bad").directory("realm"), realmName: "smoke")
+    let badDir = source.directory("testdata/keycloak/bad/realm")
+    let cleanDir = source.directory("testdata/keycloak/clean/realm")
+    let bad = keycloak(realmImport: badDir, realmName: "smoke")
+    let clean = keycloak(realmImport: cleanDir, realmName: "smoke")
     assert(failure(bad.smoke) != "unexpected success", "keycloak smoke accepted a malformed realm")
-    let clean = keycloak(realmImport: fixture("testdata/keycloak/clean").directory("realm"), realmName: "smoke")
     run(clean.smoke)
     null
   }
@@ -347,19 +385,29 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   that drift as the trivy database grows).
   """
   registryCheck: Void @check {
+    # Seed a throwaway registry:2 container with both test images BEFORE
+    # starting the service — every consumer binds this pre-seeded service,
+    # so the pushed manifests are guaranteed present on the first request
+    # regardless of parallel scheduling order across checks.
     let svc = container
       .from("registry:2")
+      .withEnvVariable("REGISTRY_HTTP_ADDR", "0.0.0.0:5000")
       .withExposedPort(5000)
-      .withMountedCache("/var/lib/registry", cacheVolume("e2e-registry"))
+      .withExec(["sh", "-c", "apk add --no-cache skopeo >/dev/null"])
+      .withExec(["sh", "-c", ```sh
+set -eu
+/entrypoint.sh /etc/docker/registry/config.yml &
+for i in $(seq 1 30); do
+  wget -qO- http://127.0.0.1:5000/v2/ >/dev/null 2>&1 && break
+  sleep 0.2
+done
+skopeo copy --dest-tls-verify=false --override-os linux --override-arch amd64 docker://docker.io/library/alpine:3.22.1 docker://127.0.0.1:5000/e2e/app:v1
+skopeo copy --dest-tls-verify=false --override-os linux --override-arch amd64 docker://docker.io/library/alpine:3.22.1 docker://127.0.0.1:5000/e2e/app-pw:v1
+kill %1 2>/dev/null || true
+wait %1 2>/dev/null || true
+```])
+      .withDefaultArgs(["sh", "-c", "/entrypoint.sh /etc/docker/registry/config.yml"])
       .asService
-    # the registry cache volume does not survive across dagger
-    # sessions, so the check seeds its own image every run
-    container
-      .from("alpine:3.22.1")
-      .withExec(["apk", "add", "--no-cache", "skopeo"])
-      .withServiceBinding("registry", svc)
-      .withExec(["sh", "-c", "skopeo copy --dest-tls-verify=false --override-os linux --override-arch amd64 docker://docker.io/library/alpine:3.22.1 docker://registry:5000/e2e/app:v1"])
-      .sync
     let reg = registry()
     let ref = "registry:5000/e2e/app:v1"
     let keypair = container
@@ -387,12 +435,134 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
     # rescan — proves the ignoreFile plumbing without pinning CVE ids
     let harvested = container
       .from("aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb")
-      .withMountedCache("/var/lib/trivy", cacheVolume("registry-trivy-db"))
+      .withMountedCache("/root/.cache/trivy", cacheVolume("registry-trivy-db"))
       .withServiceBinding("registry", svc)
       .withExec(["sh", "-c", "trivy image --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --format json --output /tmp/findings.json --skip-version-check --insecure registry:5000/e2e/app:v1"])
       .withExec(["sh", "-c", `grep -o '"VulnerabilityID": *"[^"]*"' /tmp/findings.json | sed 's/.*: *"//;s/"$//' | sort -u > /tmp/ignore.txt`])
       .file("/tmp/ignore.txt")
-    reg.scanLocal(ref, svc, harvested)
+    reg.scanLocal(ref, svc, ignoreFile: harvested, hasIgnoreFile: true)
+    # also prove ignoreCves without an ignorefile, and password-protected cosign key
+    let harvestedLines = harvested.contents().trim(cutset: "\n").split("\n")
+    reg.scanLocal(ref, svc, ignoreCves: harvestedLines)
+    let pwKey = setSecret(name: "e2e-cosign-pw", plaintext: "test-cosign-pw")
+    let pwKeypair = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "cosign"])
+      .withSecretVariable("COSIGN_PASSWORD", pwKey)
+      .withExec(["sh", "-c", "mkdir -p /keys && cosign generate-key-pair --output-key-prefix /keys/cosign"])
+    let protKey = setSecret(name: "e2e-cosign-prot-key", plaintext: pwKeypair.file("/keys/cosign.key").contents())
+    let protPub = setSecret(name: "e2e-cosign-prot-pub", plaintext: pwKeypair.file("/keys/cosign.pub").contents())
+    reg.signLocal("registry:5000/e2e/app-pw:v1", svc, cosignKey: protKey, cosignPassword: pwKey)
+    reg.verifyLocal("registry:5000/e2e/app-pw:v1", svc, cosignPub: protPub)
+    null
+  }
+
+  """
+  cog bumpRelease: against a local bare git remote over sshd,
+  bumpRelease must bump a conventional feat commit, write an annotated
+  SSH-signed tag verifiable against the signing pubkey, push branch +
+  tag, and skip cleanly on an idempotent re-run when HEAD is already
+  tagged.
+  """
+  cogBumpReleaseCheck: Void @check {
+    let sshDir = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "openssh-keygen"])
+      .withExec(["sh", "-c", "mkdir -p /k && ssh-keygen -t ed25519 -N '' -C e2e -f /k/id_ed25519 >/dev/null"])
+      .directory("/k")
+    let privKey = setSecret(name: "e2e-cog-ssh-key", plaintext: sshDir.file("id_ed25519").contents())
+    let pubKey = sshDir.file("id_ed25519.pub").contents()
+    let seededBase = gitRepoTagged(
+      base: container
+        .from("alpine:3.22.1")
+        .withExec(["apk", "add", "--no-cache", "git"])
+        .withDirectory("/src", source.directory("testdata/cog/release")),
+      tag: "v0.1.0",
+    )
+    let seeded = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "git"])
+      .withDirectory("/src", seededBase)
+      .withWorkdir("/src")
+      .withExec(["sh", "-c", "printf '\nmore\n' >> version.txt && git add version.txt && git -c user.name=t -c user.email=t@t.invalid commit -q -m 'feat: second change'"])
+      .directory("/src")
+    let remoteHost = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "git", "openssh-server", "openssh-keygen"])
+      .withNewFile("/tmp/client.pub", pubKey)
+      .withMountedDirectory("/seed", seeded)
+      .withExec(["sh", "-c", ```sh
+set -eu
+ssh-keygen -A
+adduser -D -s /bin/sh git
+passwd -u git || true
+mkdir -p /home/git/.ssh /srv/remote.git
+cp /tmp/client.pub /home/git/.ssh/authorized_keys
+chmod 700 /home/git/.ssh
+chmod 600 /home/git/.ssh/authorized_keys
+chown -R git:git /home/git/.ssh
+git init --bare /srv/remote.git
+git clone /seed /tmp/work
+git -C /tmp/work push /srv/remote.git HEAD:refs/heads/main v0.1.0
+git -C /srv/remote.git symbolic-ref HEAD refs/heads/main
+chown -R git:git /srv/remote.git
+printf 'Port 2222\nPermitRootLogin no\nPasswordAuthentication no\nPubkeyAuthentication yes\nAuthorizedKeysFile .ssh/authorized_keys\nHostKey /etc/ssh/ssh_host_ed25519_key\n' > /etc/ssh/sshd_config
+```])
+      .withEntrypoint(["/usr/sbin/sshd", "-D", "-e"])
+      .withExposedPort(2222)
+      .asService
+    let knownHostLine = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "openssh-client"])
+      .withServiceBinding("remote", remoteHost)
+      .withExec(["sh", "-c", "ssh-keyscan -p 2222 -t ed25519 remote 2>/dev/null | awk '{print \"[remote]:2222 \" $2 \" \" $3}'"])
+      .stdout
+      .trim(cutset: "\n")
+    let cogOut = cog(ws: seeded.asWorkspace).bumpRelease(
+      sshKey: privKey,
+      authorName: "Release Bot",
+      authorEmail: "bot@test.invalid",
+      pushUrl: "ssh://git@remote:2222/srv/remote.git",
+      branch: "main",
+      knownHosts: knownHostLine,
+      svc: remoteHost,
+      bindService: true,
+    )
+    assert(cogOut.contains("0.2.0"), `expected bump to 0.2.0, got: ${cogOut}`)
+    let verifyContainer = container
+      .from("alpine:3.22.1")
+      .withExec(["apk", "add", "--no-cache", "git", "openssh-client"])
+      .withServiceBinding("remote", remoteHost)
+      .withMountedFile("/tmp/id_ed25519", sshDir.file("id_ed25519"))
+      .withNewFile("/tmp/allowed_signers", "bot@test.invalid " + pubKey)
+      .withEnvVariable("GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -i /tmp/id_ed25519")
+      .withNewFile("/tmp/hostkey", knownHostLine)
+      .withEnvVariable("PUSH_URL", "ssh://git@remote:2222/srv/remote.git")
+      .withEnvVariable("SSH_KEY", sshDir.file("id_ed25519").contents())
+    let bumpedDir = verifyContainer
+      .withExec(["sh", "-c", ```sh
+set -eu
+chmod 600 /tmp/id_ed25519
+git clone "$PUSH_URL" /check
+git -C /check fetch --tags
+git -C /check tag -l | grep -qx v0.2.0
+git -C /check cat-file tag v0.2.0 | grep -q 'BEGIN SSH SIGNATURE'
+git -C /check config gpg.ssh.allowedSignersFile /tmp/allowed_signers
+git -C /check tag -v v0.2.0
+```])
+    let verifyOut = bumpedDir.stdout + bumpedDir.stderr
+    assert(verifyOut.contains("Good \"git\" signature"), `expected valid SSH tag signature, got: ${verifyOut}`)
+    let rerunOut = cog(ws: bumpedDir.directory("/check").asWorkspace).bumpRelease(
+      sshKey: privKey,
+      authorName: "Release Bot",
+      authorEmail: "bot@test.invalid",
+      pushUrl: "ssh://git@remote:2222/srv/remote.git",
+      branch: "main",
+      knownHosts: knownHostLine,
+      svc: remoteHost,
+      bindService: true,
+    )
+    assert(rerunOut.contains("already tagged"), `expected idempotent skip on tagged HEAD, got: ${rerunOut}`)
     null
   }
 }

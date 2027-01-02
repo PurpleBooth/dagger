@@ -36,6 +36,10 @@ main = false
 source = "./modules/helm-unit"
 main = false
 
+[modules.helm-oci]
+source = "./modules/helm-oci"
+main = false
+
 # Collection rows cannot be check.skip-ped (skip only reaches
 # main-type checks), so the fixtures are pruned from discovery
 # instead — same knob a consumer uses to skip vendored charts.

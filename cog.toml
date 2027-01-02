@@ -27,6 +27,9 @@ path = "modules/shfmt"
 [monorepo.packages.helm-unit]
 path = "modules/helm-unit"
 
+[monorepo.packages.helm-oci]
+path = "modules/helm-oci"
+
 [monorepo.packages.docker]
 path = "modules/docker"
 

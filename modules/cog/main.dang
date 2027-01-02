@@ -23,6 +23,16 @@ type Cog {
   cocogitto 7.0.0 install layer on debian-slim: pinned release
   asset, sha256-verified.
   """
+  let base: Container! {
+    container
+      .from("debian:bookworm-slim")
+      .withExec(["bash", "-c", install])
+  }
+
+  """
+  cocogitto 7.0.0 install script: pinned release asset,
+  sha256-verified.
+  """
   let install: String! {
     ```sh
 set -euxo pipefail
@@ -49,9 +59,7 @@ cog --version
   The check container: tool + the repo at /src.
   """
   let tool: Container! {
-    container
-      .from("debian:bookworm-slim")
-      .withExec(["bash", "-c", install])
+    base
       .withDirectory("/src", source)
       .withWorkdir("/src")
   }
@@ -88,13 +96,14 @@ cog --version
   }
 
   """The fleet release shape, extracted from nop's justfile and
-     bowman/nop CI: bump, ssh-sign the annotated tag and push branch
-     and tags to the remote. The key loads from COSIGN_PRIVATE_KEY via
-     env:// (ssh-ed25519 release key); tag signing needs
-     gpg.format=ssh. knownHosts pins the host key when given; the
-     runtime keyscan fallback is TOFU — pass a pin in production. A
-     HEAD already sitting on its release tag skips the bump cleanly
-     (idempotent re-runs)."""
+     bowman/nop CI: restore omitted files, fetch tags, re-attach the
+     release branch, bump with cocogitto, ssh-sign the annotated tag,
+     verify the signature, and push branch and tags to the remote.
+     The key loads via env:// (ssh-ed25519 release key); tag signing
+     needs gpg.format=ssh and commit.gpgsign=false. knownHosts pins the
+     host key when given; the runtime keyscan fallback is TOFU — pass a
+     pin in production. A HEAD already sitting on its release tag skips
+     the bump cleanly (idempotent re-runs)."""
   bumpRelease(
     sshKey: Secret!,
     authorName: String!,
@@ -102,17 +111,21 @@ cog --version
     pushUrl: String!,
     branch: String! = "main",
     knownHosts: String! = "",
+    svc: Service! = container.from("alpine:3.22.1").withDefaultArgs(["sleep", "infinity"]).asService,
+    bindService: Boolean! = false,
   ): String! {
-    tool
+    let baseTool = tool
       .withSecretVariable("SSH_KEY", sshKey)
       .withEnvVariable("GIT_NAME", authorName)
       .withEnvVariable("GIT_EMAIL", authorEmail)
       .withEnvVariable("PUSH_URL", pushUrl)
       .withEnvVariable("BRANCH", branch)
       .withEnvVariable("KNOWN_HOSTS", knownHosts)
+      # the key lands on disk in this exec; no set -x here
       .withExec(["bash", "-c", ```sh
 set -euo pipefail
-mkdir -p ~/.ssh && chmod 700 ~/.ssh
+umask 077
+mkdir -p ~/.ssh
 printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
 chmod 600 ~/.ssh/id_ed25519
 if [ -n "$KNOWN_HOSTS" ]; then
@@ -121,31 +134,55 @@ else
   host=$(echo "$PUSH_URL" | sed -E 's#(ssh://)?([^@/]+@)?([^/:]+).*#\3#')
   ssh-keyscan -H "$host" >> ~/.ssh/known_hosts 2>/dev/null
 fi
+chmod 644 ~/.ssh/known_hosts
+```])
+    let bound = if (bindService) { baseTool.withServiceBinding("remote", svc) } else { baseTool }
+    bound.withExec(["bash", "-c", ```sh
+set -euo pipefail
+git config --global --add safe.directory /src
+git config core.sshCommand 'ssh -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/known_hosts -i ~/.ssh/id_ed25519'
+git config push.default current
 git config user.name "$GIT_NAME"
 git config user.email "$GIT_EMAIL"
+pub_key=$(ssh-keygen -y -f ~/.ssh/id_ed25519)
+printf '%s %s\n' "$GIT_EMAIL" "$pub_key" > ~/.git_allowed_signers
+git config gpg.ssh.allowedSignersFile ~/.git_allowed_signers
 git config gpg.format ssh
+git config gpg.ssh.program ssh-keygen
 git config tag.gpgsign true
+git config commit.gpgsign false
 git config user.signingkey ~/.ssh/id_ed25519
 if git remote get-url origin >/dev/null 2>&1; then
   git remote set-url origin "$PUSH_URL"
 else
   git remote add origin "$PUSH_URL"
 fi
-# Dagger's directory mounts always omit dagger.lock, so the checkout
-# looks dirty (" D dagger.lock") and cog refuses to commit. Restore
+# Dagger's directory mounts omit ignored files such as dagger.lock,
+# leaving tracked deletions that make cog refuse to commit. Restore
 # tracked files from the object store .git carries.
 git checkout -- .
+# Fetch remote tags when the remote already answers; a brand-new bare
+# repo with no refs yet returns empty here cleanly.
+if git ls-remote --tags origin 2>/dev/null | grep -q .; then
+  git fetch --tags --force origin
+fi
 # weft (and any fetch-based clone) checks out detached, and cog.toml's
-# branch_whitelist only allows main — re-attach the branch so the bump
-# is allowed.
+# branch_whitelist only allows the release branch — re-attach HEAD.
 git checkout -q -B "$BRANCH"
-if git describe --exact-match --tags >/dev/null 2>&1; then
+if git describe --exact-match --tags HEAD >/dev/null 2>&1; then
   echo "release: HEAD already tagged — nothing to bump"
   exit 0
 fi
 cog bump --auto 2>&1
-git push origin "HEAD:$BRANCH" --tags
-```])
-      .stdout
+tag=$(git describe --exact-match --tags HEAD)
+# Ensure the tag on HEAD is an annotated SSH-signed tag even when
+# cog.toml has no post_bump_hooks (e.g. mono-repo packages).
+if [ "$(git cat-file -t "$tag")" != "tag" ] || ! git cat-file tag "$tag" | grep -q "BEGIN SSH SIGNATURE"; then
+  git tag "$tag" "$tag^{}" --force --sign --annotate --message="Release $tag"
+fi
+git tag -v "$tag"
+git push origin "HEAD:$BRANCH"
+git push origin "$tag"
+```]).stdout
   }
 }

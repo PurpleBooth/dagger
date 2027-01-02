@@ -19,7 +19,7 @@ calls:
   - function: [cog, bump-release]
     args:
       ssh-key: env://PUSH_SSH_KEY
-      author-name: Billie Thompson
-      author-email: did:plc:budm5i65xzjhahlb57v6t5yd
+      author-name: splitcannonball
+      author-email: did:plc:2ulzryorp2g7cclhx6z72ml6
       push-url: git@commit.billie.codes:did:plc:budm5i65xzjhahlb57v6t5yd
       branch: main

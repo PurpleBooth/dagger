@@ -28,6 +28,9 @@ source = "../../../modules/vale"
 [imports.Dagger.modules.helm-unit]
 source = "../../../modules/helm-unit"
 
+[imports.Dagger.modules.helm-oci]
+source = "../../../modules/helm-oci"
+
 [imports.Dagger.modules.keycloak]
 source = "../../../modules/keycloak"
 

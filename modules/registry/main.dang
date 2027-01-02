@@ -79,7 +79,7 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   let trivy: Container! {
     container
       .from("aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb")
-      .withMountedCache("/var/lib/trivy", cacheVolume("registry-trivy-db"))
+      .withMountedCache("/root/.cache/trivy", cacheVolume("registry-trivy-db"))
   }
 
   """
@@ -88,6 +88,24 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   let syft: Container! {
     container
       .from("ghcr.io/anchore/syft:v1.58.0@sha256:1be4f32a53fdf0e20751603b88a26853044648089a017cc5cad7f5778a9fda03")
+  }
+
+  """
+  Build the trivy argv, appending --ignorefile when ignoreFile is
+  supplied.
+  """
+  let trivyArgv(
+    ref: String!,
+    severity: String!,
+    platform: String!,
+    hasIgnoreFile: Boolean!,
+    insecure: Boolean!,
+  ): [String!]! {
+    let base = ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--exit-code", "1", "--skip-version-check"]
+    let withInsecure = if (insecure) { base + ["--insecure"] } else { base }
+    let withIgnore = if (hasIgnoreFile) { withInsecure + ["--ignorefile", "/tmp/.trivyignore"] } else { withInsecure }
+    let withPlatform = if (platform != "") { withIgnore + ["--platform", platform] } else { withIgnore }
+    withPlatform + [ref]
   }
 
   """
@@ -115,10 +133,67 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   }
 
   """
+  Push one platform-variant set under every tag in `tags` (e.g.
+  `[version, "latest", "sha-<short>"]`) and return the digest from
+  the first tag pushed.
+  """
+  """
+  Build and push a single tag, returning the pushed digest.
+  """
+  publish(
+    registry: String!,
+    repository: String!,
+    tag: String!,
+    primary: Container!,
+    variants: [Container!]! = [],
+    username: String!,
+    password: Secret!,
+  ): String! {
+    let authedPrimary = primary.withRegistryAuth(registry, username, password)
+    let authedVariants = variants.map { v => v.withRegistryAuth(registry, username, password) }
+    authedPrimary.publish(`${registry}/${repository}:${tag}`, platformVariants: authedVariants)
+  }
+
+  """
+  Push additional tags for an already-published image.
+  """
+  publishExtraTags(
+    registry: String!,
+    repository: String!,
+    tags: [String!]!,
+    primary: Container!,
+    variants: [Container!]! = [],
+    username: String!,
+    password: Secret!,
+  ): Void {
+    if (tags.length > 0) {
+      let authedPrimary = primary.withRegistryAuth(registry, username, password)
+      let authedVariants = variants.map { v => v.withRegistryAuth(registry, username, password) }
+      tags.map { t =>
+        authedPrimary.publish(`${registry}/${repository}:${t}`, platformVariants: authedVariants)
+      }
+      null
+    } else {
+      null
+    }
+  }
+
+  """
+  Materialise a `.trivyignore` file from an inline list of CVE IDs
+  (one per line). Use with `hasIgnoreFile: true` when a repo has
+  unfixable CVEs to suppress without committing a `.trivyignore`
+  file into the source tree.
+  """
+  ignoreFileFromCves(cves: [String!]!): File! {
+    directory().withNewFile(".trivyignore", cves.join("\n") + "\n").file(".trivyignore")
+  }
+
+  """
   Sign a pushed image ref with cosign. The key loads from
   COSIGN_PRIVATE_KEY (env://); registry auth comes from the mounted
   DOCKER_CONFIG. recursive signs the index children too — for a
   manifest-list ref, the signatures cover each platform's manifest.
+  cosignPassword sets COSIGN_PASSWORD (empty by default).
   """
   sign(
     ref: String!,
@@ -126,13 +201,14 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
     username: String!,
     password: Secret!,
     cosignKey: Secret!,
+    cosignPassword: Secret! = setSecret(name: "cosign-empty-password", plaintext: ""),
     recursive: Boolean! = false,
   ): Void {
     self.cosign
       .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
       .withEnvVariable("DOCKER_CONFIG", "/docker")
       .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
-      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withSecretVariable("COSIGN_PASSWORD", cosignPassword)
       .withExec(
         if (recursive) {
           ["/ko-app/cosign", "sign", "--recursive", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", ref]
@@ -149,10 +225,16 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   HTTP flags, and tlog upload is off — a probe registry has no
   rekor.
   """
-  signLocal(ref: String!, service: Service!, cosignKey: Secret!, recursive: Boolean! = false): Void {
+  signLocal(
+    ref: String!,
+    service: Service!,
+    cosignKey: Secret!,
+    cosignPassword: Secret! = setSecret(name: "cosign-empty-password", plaintext: ""),
+    recursive: Boolean! = false,
+  ): Void {
     self.cosignLocal(service)
       .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
-      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withSecretVariable("COSIGN_PASSWORD", cosignPassword)
       .withExec(
         if (recursive) {
           ["/ko-app/cosign", "sign", "--allow-http-registry", "--recursive", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--tlog-upload=false", ref]
@@ -221,29 +303,38 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   Scan a pushed image with trivy and fail on findings at or above
   severity (default HIGH,CRITICAL). platform pins the manifest the
   scan pulls when ref is a manifest list ("linux/amd64"); leave it
-  empty for a single-platform image. ignoreFile is the repo's
-  .trivyignore; pass an empty file when you have none.
+  empty for a single-platform image. Pass ignoreFile for a repo
+  .trivyignore file, and/or ignoreCves for individual CVE ids.
   """
   scan(
     ref: String!,
     registry: String!,
     username: String!,
     password: Secret!,
-    ignoreFile: File!,
+    ignoreFile: File! = directory().withNewFile("empty", "").file("empty"),
+    hasIgnoreFile: Boolean! = false,
+    ignoreCves: [String!]! = [],
     severity: String! = "HIGH,CRITICAL",
     platform: String! = "",
   ): Void {
-    let argv = if (platform == "") {
-      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", ref]
+    let useIgnore = hasIgnoreFile or ignoreCves.length > 0
+    let effectiveIgnore = if (hasIgnoreFile) {
+      ignoreFile
     } else {
-      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--platform", platform, ref]
+      self.ignoreFileFromCves(ignoreCves)
     }
-    self.trivy
+    let argv = trivyArgv(
+      ref: ref,
+      severity: severity,
+      platform: platform,
+      hasIgnoreFile: useIgnore,
+      insecure: false,
+    )
+    let base = self.trivy
       .withMountedFile("/docker/config.json", self.dockerConfig(registry, username, password))
       .withEnvVariable("DOCKER_CONFIG", "/docker")
-      .withMountedFile("/tmp/.trivyignore", ignoreFile)
-      .withExec(argv)
-      .sync
+    let mounted = if (useIgnore) { base.withMountedFile("/tmp/.trivyignore", effectiveIgnore) } else { base }
+    mounted.withExec(argv).sync
     null
   }
 
@@ -254,20 +345,29 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
   scanLocal(
     ref: String!,
     service: Service!,
-    ignoreFile: File!,
+    ignoreFile: File! = directory().withNewFile("empty", "").file("empty"),
+    hasIgnoreFile: Boolean! = false,
+    ignoreCves: [String!]! = [],
     severity: String! = "HIGH,CRITICAL",
     platform: String! = "",
   ): Void {
-    let argv = if (platform == "") {
-      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--insecure", ref]
+    let useIgnore = hasIgnoreFile or ignoreCves.length > 0
+    let effectiveIgnore = if (hasIgnoreFile) {
+      ignoreFile
     } else {
-      ["trivy", "image", "--scanners", "vuln", "--severity", severity, "--ignore-unfixed", "--ignorefile", "/tmp/.trivyignore", "--exit-code", "1", "--skip-version-check", "--insecure", "--platform", platform, ref]
+      self.ignoreFileFromCves(ignoreCves)
     }
-    self.trivy
-      .withMountedFile("/tmp/.trivyignore", ignoreFile)
+    let argv = trivyArgv(
+      ref: ref,
+      severity: severity,
+      platform: platform,
+      hasIgnoreFile: useIgnore,
+      insecure: true,
+    )
+    let base = self.trivy
       .withServiceBinding("registry", service)
-      .withExec(argv)
-      .sync
+    let mounted = if (useIgnore) { base.withMountedFile("/tmp/.trivyignore", effectiveIgnore) } else { base }
+    mounted.withExec(argv).sync
     null
   }
 
@@ -307,6 +407,7 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
     password: Secret!,
     predicate: File!,
     cosignKey: Secret!,
+    cosignPassword: Secret! = setSecret(name: "cosign-empty-password", plaintext: ""),
     type: String! = "custom",
   ): Void {
     self.cosign
@@ -314,7 +415,7 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
       .withEnvVariable("DOCKER_CONFIG", "/docker")
       .withMountedFile("/tmp/predicate.json", predicate)
       .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
-      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withSecretVariable("COSIGN_PASSWORD", cosignPassword)
       .withExec(["/ko-app/cosign", "attest", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--type", type, "--predicate", "/tmp/predicate.json", ref])
       .sync
     null
@@ -329,12 +430,13 @@ printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$REGISTRY_HOSTNAME" "$auth" > /docker
     service: Service!,
     predicate: File!,
     cosignKey: Secret!,
+    cosignPassword: Secret! = setSecret(name: "cosign-empty-password", plaintext: ""),
     type: String! = "custom",
   ): Void {
     self.cosignLocal(service)
       .withMountedFile("/tmp/predicate.json", predicate)
       .withSecretVariable("COSIGN_PRIVATE_KEY", cosignKey)
-      .withEnvVariable("COSIGN_PASSWORD", "")
+      .withSecretVariable("COSIGN_PASSWORD", cosignPassword)
       .withExec(["/ko-app/cosign", "attest", "--allow-http-registry", "--key", "env://COSIGN_PRIVATE_KEY", "--yes", "--tlog-upload=false", "--type", type, "--predicate", "/tmp/predicate.json", ref])
       .sync
     null
