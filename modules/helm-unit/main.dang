@@ -59,6 +59,16 @@ helm version --short
       .sync
   }
 
+  """
+  The base Helm + helm-unittest container (`alpine:3.22.1` with pinned,
+  sha256-verified `helm` and `helm-unittest` installed under
+  `/root/.local/share/helm`). Consumers whose release hooks invoke
+  `helm unittest` compose on top of `helmUnit.toolchain()`.
+  """
+  toolchain: Container! {
+    base
+  }
+
   """one check per chart that has a Chart.yaml; charts without a test suite
      pass with a skip note, charts with suites must pass helm unittest."""
   charts: Charts! {
