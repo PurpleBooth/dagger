@@ -30,9 +30,15 @@ $ dagger check -m rust deny
 Optional capabilities, off by default so plain rust workspaces see no
 extra surface:
 
-- `exclude` — names stripped from the source directory before any
-  check runs (`["target", "node_modules"]` keeps local build output
-  from being uploaded).
+- `exclude` — top-level names stripped from the source directory
+  before any toolchain call runs. Defaults to `["target"]` because
+  builds run into `/target` via `CARGO_TARGET_DIR`, keeping local
+  build output off the wire; pass a custom list to add `node_modules`
+  or other ignored directories.
+- `toolchain` — exposes the pre-warmed `rust:1-trixie` container
+  (with `/src`, `CARGO_TARGET_DIR=/target`, and the shared
+  `rust-cargo-*` `LOCKED` cache volumes) so repo-local CI modules can
+  compose release hooks and custom steps on top of it.
 - `clippyTargets` — extra targets to clippy once each, e.g.
   `["wasm32-unknown-unknown"]`.
 - `leptosToolVersion` — unlocks the cargo-leptos build/serve plumbing

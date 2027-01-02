@@ -19,10 +19,11 @@ target (wasm and friends, `dag://rust/targets`), and set
 """
 type Rust {
   """
-  The whole repository, with whatever `exclude` names stripped (a
-  fresh CI checkout has no build output; local runs pass
-  exclude: ["target", "node_modules"] so their target/ is never
-  uploaded).
+  The whole repository, with whatever `exclude` names stripped.
+  `target` is excluded by default: the module builds into the
+  `/target` cache volume (`CARGO_TARGET_DIR=/target`), so any local
+  `target/` in the workspace is dead weight that would otherwise
+  upload gigabytes on every toolchain call.
   """
   source: Directory!
 
@@ -88,12 +89,13 @@ type Rust {
     leptosToolVersion: String! = "",
     port: Int! = 3000,
     """
-    Top-level names to leave out of the source tree — build output
-    (target), node_modules and friends. Everything listed here skips
-    the workspace upload on every toolchain call; a fresh CI checkout
-    needs nothing, a laptop with a multi-GB target/ wants it.
+    Top-level names to leave out of the source tree. Defaults to
+    `["target"]` because builds always run into `/target` via
+    `CARGO_TARGET_DIR`, so local build output never needs to leave the
+    host. Pass a custom list to add `node_modules` or other ignored
+    directories.
     """
-    exclude: [String!]! = [],
+    exclude: [String!]! = ["target"],
   ) {
     self.source = ws.directory("/", exclude: exclude)
     self.clippyTargets = clippyTargets
@@ -118,15 +120,43 @@ rm -rf /var/lib/apt/lists/*
       .withExec(["rustup", "component", "add", "rustfmt", "clippy"])
       .withEnvVariable("CARGO_TERM_COLOR", "always")
       .withEnvVariable("CARGO_NET_RETRY", "5")
-      .withMountedCache("/usr/local/cargo/registry", cacheVolume("rust-cargo-registry"))
-      .withMountedCache("/usr/local/cargo/git", cacheVolume("rust-cargo-git"))
+      # LOCKED serializes writes across parallel `dagger check` steps
+      # (fmt, clippy, test, deny, fixAll, lockfile): Cargo unpacks crates
+      # directly into $CARGO_HOME/registry/src and git checkouts without
+      # cross-process locking, so SHARED hits EEXIST on `.cargo-ok`.
+      .withMountedCache(
+        path: "/usr/local/cargo/registry",
+        cache: cacheVolume("rust-cargo-registry"),
+        sharing: CacheSharingMode.LOCKED,
+      )
+      .withMountedCache(
+        path: "/usr/local/cargo/git",
+        cache: cacheVolume("rust-cargo-git"),
+        sharing: CacheSharingMode.LOCKED,
+      )
       # the target cache mounts OUTSIDE /src so directory("/src") stays
       # pure source — fixAll returns a tree a consumer can write back
       # without shipping build artifacts
-      .withMountedCache("/target", cacheVolume("rust-cargo-target"))
+      .withMountedCache(
+        path: "/target",
+        cache: cacheVolume("rust-cargo-target"),
+        sharing: CacheSharingMode.LOCKED,
+      )
       .withDirectory("/src", source)
       .withWorkdir("/src")
       .withEnvVariable("CARGO_TARGET_DIR", "/target")
+  }
+
+  """
+  The base Rust toolchain container (`rust:1-trixie` with rustfmt,
+  clippy, git, curl, unzip and the shared `rust-cargo-*` cache
+  volumes) with `source` mounted at `/src` and `CARGO_TARGET_DIR`
+  pointed at `/target`. Consumer CI modules compose on top of this
+  instead of duplicating the image, apt packages or cache volume
+  names.
+  """
+  toolchain: Container! {
+    base
   }
 
   """

@@ -246,6 +246,33 @@ sed "s/@LEAK@/$key/" config.toml.tmpl > config.toml
   }
 
   """
+  Default exclude and toolchain exposure: a workspace carrying a
+  top-level `target/` directory is stripped by default so local build
+  output never leaves the host, and `toolchain` exposes the same
+  pre-warmed container (source at /src, CARGO_TARGET_DIR=/target)
+  that checks use.
+  """
+  rustExcludeAndToolchainCheck: Void @check {
+    let withTarget = source
+      .directory("testdata/rust/clean")
+      .withNewFile("target/marker", "must-not-be-uploaded")
+      .asWorkspace
+    let r = rust(ws: withTarget)
+    let defaultEntries = r.source.entries()
+    let hasTarget = defaultEntries.contains("target/")
+    assert(hasTarget == false, `rust did not exclude target/ by default: ${defaultEntries.join(", ")}`)
+    # verify exclude can still be overridden (e.g. passing [] keeps target/)
+    let keptEntries = rust(ws: withTarget, exclude: []).source.entries()
+    assert(keptEntries.contains("target/"), `exclude override was ignored: ${keptEntries.join(", ")}`)
+    # verify toolchain exposes /src with the workspace files and /target via CARGO_TARGET_DIR
+    let out = r.toolchain
+      .withExec(["sh", "-c", "printf '%s|%s|%s' \"$PWD\" \"$CARGO_TARGET_DIR\" \"$(test -f Cargo.toml && echo ok)\""])
+      .stdout
+    assert(out == "/src|/target|ok", `unexpected toolchain env: ${out}`)
+    null
+  }
+
+  """
   fixAll: the fixed bad fixture must pass the fmt gate. Only fmt —
   the fixture's failing test is logic, and no fixer repairs logic;
   fixers are for the mechanical layers. fixAll is a generator, so
