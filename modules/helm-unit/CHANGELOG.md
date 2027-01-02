@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file. See [conven
 ## helm-unit-v0.2.0 - 2027-01-02
 #### Features
 - (**modules**) add helm-oci, registry auth-config/trivy ignore, cog bumpRelease and e2e checks - (61580eb) - Billie Thompson
+#### Miscellaneous Chores
+- (**version**) bump packages - (8980262) - splitcannonball
+
+- - -
+
+## helm-unit-v0.2.0 - 2027-01-02
+#### Features
+- (**modules**) add helm-oci, registry auth-config/trivy ignore, cog bumpRelease and e2e checks - (61580eb) - Billie Thompson
 
 - - -
 

@@ -2,6 +2,14 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## cog-v0.3.1 - 2027-01-02
+#### Bug Fixes
+- (**cog**) fetch tags without --force so existing clone tags do not fail - (7310b34) - Billie Thompson
+- (**cog**) sign and push every tag created by a monorepo bump - (8516227) - Billie Thompson
+- (**e2e,cog**) isolate cogBumpReleaseCheck sshd service across persistent engines - (ce8cc7a) - Billie Thompson
+
+- - -
+
 ## cog-v0.3.0 - 2027-01-02
 #### Features
 - (**modules**) add helm-oci, registry auth-config/trivy ignore, cog bumpRelease and e2e checks - (61580eb) - Billie Thompson
