@@ -55,7 +55,6 @@ chmod +x /opt/helm-unittest/install-binary.sh
 helm plugin install /opt/helm-unittest
 helm plugin list
 helm version --short
-```])
       .sync
   }
 
