@@ -321,6 +321,10 @@ cargo-audit --version
     joinPairs(acc: [], pkgs: excludePackages, idx: 0)
   }
 
+  let metaExcludeFlags: [String!]! {
+    joinPrefixed(acc: [], prefix: "--exclude=", pkgs: excludePackages, idx: 0)
+  }
+
   """
   cargo fmt --all --check over the workspace.
   """
@@ -337,9 +341,9 @@ cargo-audit --version
   clippy: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "clippy", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+      ["cargo", "clippy"] + excludeFlags + ["--all-targets", "--workspace", "--", "-D", "warnings"]
     } else {
-      ["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+      ["cargo", "clippy", "--workspace"] + excludeFlags + ["--all-targets", "--", "-D", "warnings"]
     }
     base.withExec(args).sync
     null
@@ -351,7 +355,7 @@ cargo-audit --version
   test: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "test"] + excludeFlags
+      ["cargo", "test"] + excludeFlags + ["--workspace"]
     } else {
       ["cargo", "test", "--workspace"] + excludeFlags
     }
@@ -366,7 +370,7 @@ cargo-audit --version
   workspaceBuild: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "build"] + excludeFlags
+      ["cargo", "build"] + excludeFlags + ["--workspace"]
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
@@ -426,7 +430,7 @@ cargo-audit --version
   lockfile: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "metadata", "--locked", "--format-version", "1"] + excludeFlags
+      ["cargo", "metadata", "--locked", "--format-version", "1"] + metaExcludeFlags
     } else {
       ["cargo", "metadata", "--locked", "--format-version", "1"]
     }
@@ -623,6 +627,24 @@ cargo clippy --target ${target} ${scopePart}${packageParts}${ndfPart}${featPart}
 ```])
       .sync
     null
+  }
+}
+
+let joinPairs(acc: [String!]!, pkgs: [String!]!, idx: Int!): [String!]! {
+  if (idx >= pkgs.length) {
+    acc
+  } else {
+    let p = pkgs[idx] ?? ""
+    joinPairs(acc: acc + ["--exclude", p], pkgs: pkgs, idx: idx + 1)
+  }
+}
+
+let joinPrefixed(acc: [String!]!, prefix: String!, pkgs: [String!]!, idx: Int!): [String!]! {
+  if (idx >= pkgs.length) {
+    acc
+  } else {
+    let p = pkgs[idx] ?? ""
+    joinPrefixed(acc: acc + [prefix + p], prefix: prefix, pkgs: pkgs, idx: idx + 1)
   }
 }
 
