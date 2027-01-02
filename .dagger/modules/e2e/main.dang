@@ -632,10 +632,11 @@ edition = "2021"
     r.test()
     r.standard()
     r.workspaceBuild()
-    # Confirm firmware/ was actually stripped from /src.
-    let entries = r.toolchain().directory("/src").entries("/").join(",")
-    assert(!entries.contains("firmware"), `expected firmware/ stripped from /src, got: ${entries}`)
-    assert(entries.contains("okpkg"), `expected okpkg/ kept in /src, got: ${entries}`)
+    # Confirm firmware/ source was stripped (only stub Cargo.toml + empty src/lib.rs remain).
+    let fwEntries = r.toolchain().directory("/src/firmware").entries("/").join(",")
+    assert(fwEntries.contains("Cargo.toml") and !fwEntries.contains("main.rs"), `expected firmware/ stripped to stub, got: ${fwEntries}`)
+    let rootEntries = r.toolchain().directory("/src").entries("/").join(",")
+    assert(rootEntries.contains("okpkg"), `expected okpkg/ kept in /src, got: ${rootEntries}`)
     null
   }
 }

@@ -231,7 +231,8 @@ rm -rf /var/lib/apt/lists/*
       )
     let mounted = raw
       .withDirectory("/src", source)
-    let cleaned = stripDirs(c: mounted, paths: excludeMembers, idx: 0)
+    let stripped = stripDirs(c: mounted, paths: excludeMembers, idx: 0)
+    let cleaned = stubDirs(c: stripped, paths: excludeMembers, idx: 0)
       .withWorkdir("/src")
       .withEnvVariable("CARGO_TARGET_DIR", "/target")
     let withAudit = if (auditIgnore.length > 0) {
@@ -622,5 +623,37 @@ cargo clippy --target ${target} ${scopePart}${packageParts}${ndfPart}${featPart}
 ```])
       .sync
     null
+  }
+}
+
+let stripDirs(c: Container!, paths: [String!]!, idx: Int!): Container! {
+  if (idx >= paths.length) {
+    c
+  } else {
+    let p = paths[idx] ?? ""
+    stripDirs(
+      c: c.withoutDirectory("/src/" + p),
+      paths: paths,
+      idx: idx + 1,
+    )
+  }
+}
+
+let stubDirs(c: Container!, paths: [String!]!, idx: Int!): Container! {
+  if (idx >= paths.length) {
+    c
+  } else {
+    let rel = paths[idx] ?? ""
+    let parts = rel.split("/")
+    let lastIdx = parts.length - 1
+    let pkg = parts[lastIdx] ?? rel
+    stubDirs(
+      c: c.withNewFile(
+        "/src/${rel}/Cargo.toml",
+        "[package]\nname = \"${pkg}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+      ).withNewFile("/src/${rel}/src/lib.rs", ""),
+      paths: paths,
+      idx: idx + 1,
+    )
   }
 }
