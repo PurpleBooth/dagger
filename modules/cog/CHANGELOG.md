@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## cog-v0.3.0 - 2027-01-02
+#### Features
+- (**modules**) add helm-oci, registry auth-config/trivy ignore, cog bumpRelease and e2e checks - (61580eb) - Billie Thompson
+
+- - -
+
 ## cog-v0.2.0 - 2027-01-01
 #### Features
 - (**cog**) add bumpRelease for the fleet release shape - (cc69e4e) - Billie Thompson

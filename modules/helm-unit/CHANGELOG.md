@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## helm-unit-v0.2.0 - 2027-01-02
+#### Features
+- (**modules**) add helm-oci, registry auth-config/trivy ignore, cog bumpRelease and e2e checks - (61580eb) - Billie Thompson
+
+- - -
+
 ## helm-unit-v0.1.0 - 2026-12-24
 #### Features
 - add the helm-unittest module - (f4afd9d) - Billie Thompson
