@@ -631,6 +631,10 @@ edition = "2021"
     r.clippy()
     r.test()
     r.workspaceBuild()
+    # Confirm firmware/ was actually stripped from /src.
+    let entries = r.toolchain().directory("/src").entries("/").join(",")
+    assert(!entries.contains("firmware"), `expected firmware/ stripped from /src, got: ${entries}`)
+    assert(entries.contains("okpkg"), `expected okpkg/ kept in /src, got: ${entries}`)
     null
   }
 }

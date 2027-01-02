@@ -118,11 +118,18 @@ type Rust {
     workspaces so the base layer stays shared with every consumer.
     """
     extraComponents: [String!]! = [],
+    """
+    RustSec advisory IDs to temporarily ignore in `audit` (rendered
+    into `/root/.cargo/audit.toml` so repos with no local deny.toml or
+    unmaintained transitive deps can document explicit ignores).
+    """
+    auditIgnore: [String!]! = [],
   ) {
     self.source = ws.directory("/", exclude: exclude)
     self.excludePackages = excludePackages
     self.excludeMembers = excludeMembers
     self.extraComponents = extraComponents
+    self.auditIgnore = auditIgnore
     self.clippyTargets = clippyTargets
     self.clippyTargetFeatures = clippyTargetFeatures
     self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
@@ -148,6 +155,11 @@ type Rust {
   Extra rustup components installed after mounting `/src`.
   """
   extraComponents: [String!]!
+
+  """
+  RustSec advisory IDs explicitly ignored in `audit`.
+  """
+  auditIgnore: [String!]!
 
   let stripDirs(c: Container!, paths: [String!]!, idx: Int!): Container! {
     if (idx >= paths.length) {
@@ -204,14 +216,25 @@ rm -rf /var/lib/apt/lists/*
         cache: cacheVolume("rust-cargo-target"),
         sharing: CacheSharingMode.LOCKED,
       )
-    let mounted = stripDirs(c: raw, paths: excludeMembers, idx: 0)
+    let mounted = raw
       .withDirectory("/src", source)
+    let cleaned = stripDirs(c: mounted, paths: excludeMembers, idx: 0)
       .withWorkdir("/src")
       .withEnvVariable("CARGO_TARGET_DIR", "/target")
-    if (extraComponents.length > 0) {
-      mounted.withExec(["rustup", "component", "add"] + extraComponents)
+    let withAudit = if (auditIgnore.length > 0) {
+      cleaned.withMountedFile(
+        "/root/.cargo/audit.toml",
+        directory()
+          .withNewFile("audit.toml", "[advisories]\nignore = [\"" + auditIgnore.join("\", \"") + "\"]\n")
+          .file("audit.toml"),
+      )
     } else {
-      mounted
+      cleaned
+    }
+    if (extraComponents.length > 0) {
+      withAudit.withExec(["rustup", "component", "add"] + extraComponents)
+    } else {
+      withAudit
     }
   }
 
@@ -298,9 +321,12 @@ cargo-audit --version
   Native clippy with -D warnings.
   """
   clippy: Void @check {
-    base
-      .withExec(["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"])
-      .sync
+    let args = if (excludeMembers.length > 0) {
+      ["cargo", "clippy", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+    } else {
+      ["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
+    }
+    base.withExec(args).sync
     null
   }
 
@@ -308,9 +334,12 @@ cargo-audit --version
   Native test suite.
   """
   test: Void @check {
-    base
-      .withExec(["cargo", "test", "--workspace"] + excludeFlags)
-      .sync
+    let args = if (excludeMembers.length > 0) {
+      ["cargo", "test"] + excludeFlags
+    } else {
+      ["cargo", "test", "--workspace"] + excludeFlags
+    }
+    base.withExec(args).sync
     null
   }
 
@@ -319,9 +348,12 @@ cargo-audit --version
   `excludePackages`).
   """
   workspaceBuild: Void @check {
-    base
-      .withExec(["cargo", "build", "--workspace"] + excludeFlags)
-      .sync
+    let args = if (excludeMembers.length > 0) {
+      ["cargo", "build"] + excludeFlags
+    } else {
+      ["cargo", "build", "--workspace"] + excludeFlags
+    }
+    base.withExec(args).sync
     null
   }
 
