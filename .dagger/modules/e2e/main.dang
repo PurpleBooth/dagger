@@ -472,6 +472,11 @@ wait %1 2>/dev/null || true
       .directory("/k")
     let privKey = setSecret(name: "e2e-cog-ssh-key", plaintext: sshDir.file("id_ed25519").contents())
     let pubKey = sshDir.file("id_ed25519.pub").contents()
+    let seedNonce = container
+      .from("alpine:3.22.1")
+      .withExec(["date", "+%s%N"])
+      .stdout()
+      .trim(cutset: "\n")
     let seededBase = gitRepoTagged(
       base: container
         .from("alpine:3.22.1")
@@ -484,7 +489,8 @@ wait %1 2>/dev/null || true
       .withExec(["apk", "add", "--no-cache", "git"])
       .withDirectory("/src", seededBase)
       .withWorkdir("/src")
-      .withExec(["sh", "-c", "printf '\nmore\n' >> version.txt && git add version.txt && git -c user.name=t -c user.email=t@t.invalid commit -q -m 'feat: second change'"])
+      .withEnvVariable("SEED_NONCE", seedNonce)
+      .withExec(["sh", "-c", "printf '\n%s\n' \"$SEED_NONCE\" >> version.txt && git add version.txt && git -c user.name=t -c user.email=t@t.invalid commit -q -m 'feat: second change'"])
       .directory("/src")
     let remoteHost = container
       .from("alpine:3.22.1")
