@@ -124,12 +124,20 @@ type Rust {
     unmaintained transitive deps can document explicit ignores).
     """
     auditIgnore: [String!]! = [],
+    """
+    When true, pass explicit `--exclude` flags instead of `--workspace`
+    even when `excludeMembers` is empty (needed when Cargo.toml lists
+    excluded/missing members that make bare `--workspace` fail before
+    `--exclude` is parsed).
+    """
+    noWorkspace: Boolean! = false,
   ) {
     self.source = ws.directory("/", exclude: exclude)
     self.excludePackages = excludePackages
     self.excludeMembers = excludeMembers
     self.extraComponents = extraComponents
     self.auditIgnore = auditIgnore
+    self.noWorkspace = noWorkspace
     self.clippyTargets = clippyTargets
     self.clippyTargetFeatures = clippyTargetFeatures
     self.clippyTargetNoDefaultFeatures = clippyTargetNoDefaultFeatures
@@ -160,6 +168,11 @@ type Rust {
   RustSec advisory IDs explicitly ignored in `audit`.
   """
   auditIgnore: [String!]!
+
+  """
+  When true, omit `--workspace` even if `excludeMembers` is empty.
+  """
+  noWorkspace: Boolean!
 
   let stripDirs(c: Container!, paths: [String!]!, idx: Int!): Container! {
     if (idx >= paths.length) {
@@ -321,7 +334,8 @@ cargo-audit --version
   Native clippy with -D warnings.
   """
   clippy: Void @check {
-    let args = if (excludeMembers.length > 0) {
+    let skipWorkspace = noWorkspace or excludeMembers.length > 0
+    let args = if (skipWorkspace) {
       ["cargo", "clippy", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
     } else {
       ["cargo", "clippy", "--workspace", "--all-targets"] + excludeFlags + ["--", "-D", "warnings"]
@@ -334,7 +348,8 @@ cargo-audit --version
   Native test suite.
   """
   test: Void @check {
-    let args = if (excludeMembers.length > 0) {
+    let skipWorkspace = noWorkspace or excludeMembers.length > 0
+    let args = if (skipWorkspace) {
       ["cargo", "test"] + excludeFlags
     } else {
       ["cargo", "test", "--workspace"] + excludeFlags
@@ -348,8 +363,9 @@ cargo-audit --version
   `excludePackages`).
   """
   workspaceBuild: Void @check {
-    let args = if (excludeMembers.length > 0) {
-      ["cargo", "check"] + excludeFlags
+    let skipWorkspace = noWorkspace or excludeMembers.length > 0
+    let args = if (skipWorkspace) {
+      ["cargo", "build"] + excludeFlags
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
@@ -407,7 +423,8 @@ cargo-audit --version
   build.
   """
   lockfile: Void @check {
-    let args = if (excludeMembers.length > 0) {
+    let skipWorkspace = noWorkspace or excludeMembers.length > 0
+    let args = if (skipWorkspace) {
       ["cargo", "metadata", "--locked", "--format-version", "1"] + excludeFlags
     } else {
       ["cargo", "metadata", "--locked", "--format-version", "1"]
