@@ -333,7 +333,7 @@ cargo-audit --version
   """
   fmt: Void @check {
     if (excludeMembers.length > 0) {
-      base.withExec(["cargo", "fmt", "--check"] + excludeFlags).sync
+      base.withExec(["cargo", "fmt", "--check"] + metaExcludeFlags).sync
     } else {
       base.withExec(["cargo", "fmt", "--all", "--check"]).sync
     }
