@@ -173,16 +173,26 @@ if git describe --exact-match --tags HEAD >/dev/null 2>&1; then
   echo "release: HEAD already tagged — nothing to bump"
   exit 0
 fi
+before_tags=$(git tag --points-at HEAD)
 cog bump --auto 2>&1
-tag=$(git describe --exact-match --tags HEAD)
-# Ensure the tag on HEAD is an annotated SSH-signed tag even when
-# cog.toml has no post_bump_hooks (e.g. mono-repo packages).
-if [ "$(git cat-file -t "$tag")" != "tag" ] || ! git cat-file tag "$tag" | grep -q "BEGIN SSH SIGNATURE"; then
-  git tag "$tag" "$tag^{}" --force --sign --annotate --message="Release $tag"
+tags=$(comm -13 <(printf '%s\n' "$before_tags" | sort) <(git tag --points-at HEAD | sort) | sed '/^$/d')
+if [ -z "$tags" ]; then
+  echo "release: cog bump created no tags on HEAD — skipping push"
+  exit 0
 fi
-git tag -v "$tag"
+for tag in $tags; do
+  # Ensure every new tag on HEAD is an annotated SSH-signed tag even when
+  # cog.toml has no post_bump_hooks (and in mono-repos where cog creates
+  # one tag per touched package).
+  if [ "$(git cat-file -t "$tag")" != "tag" ] || ! git cat-file tag "$tag" | grep -q "BEGIN SSH SIGNATURE"; then
+    git tag "$tag" "$tag^{}" --force --sign --annotate --message="Release $tag"
+  fi
+  git tag -v "$tag"
+done
 git push origin "HEAD:$BRANCH"
-git push origin "$tag"
+for tag in $tags; do
+  git push origin "$tag"
+done
 ```]).stdout
   }
 }
