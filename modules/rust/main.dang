@@ -333,7 +333,7 @@ cargo-audit --version
   """
   fmt: Void @check {
     if (excludeMembers.length > 0) {
-      base.withExec(["cargo", "fmt", "--check"] + metaExcludeFlags).sync
+      base.withExec(["bash", "-c", fmtArgs(cmd: "cargo fmt --check", pkgs: excludePackages, idx: 0)]).sync
     } else {
       base.withExec(["cargo", "fmt", "--all", "--check"]).sync
     }
@@ -655,6 +655,15 @@ let joinPrefixed(acc: [String!]!, prefix: String!, pkgs: [String!]!, idx: Int!):
   } else {
     let p = pkgs[idx] ?? ""
     joinPrefixed(acc: acc + [prefix + p], prefix: prefix, pkgs: pkgs, idx: idx + 1)
+  }
+}
+
+let fmtArgs(cmd: String!, pkgs: [String!]!, idx: Int!): String! {
+  if (idx >= pkgs.length) {
+    cmd
+  } else {
+    let p = pkgs[idx] ?? ""
+    fmtArgs(cmd: cmd + ` -p ${p}`, pkgs: pkgs, idx: idx + 1)
   }
 }
 
