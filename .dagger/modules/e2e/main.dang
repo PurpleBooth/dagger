@@ -583,7 +583,7 @@ git -C /check tag -v v0.2.0
   synthetic two-crate workspace where `firmware` is broken and
   stripped and `skipped` fails if compiled.
   """
-  rustExcludeAndAuditCheck(): Void {
+  rustExcludeAndAuditCheck(): Void @check {
     let rootToml = """
 [workspace]
 resolver = "2"

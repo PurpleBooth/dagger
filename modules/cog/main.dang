@@ -174,10 +174,8 @@ if git remote get-url origin >/dev/null 2>&1; then
 else
   git remote add origin "$PUSH_URL"
 fi
-# Dagger's directory mounts omit ignored files such as dagger.lock,
-# leaving tracked deletions that make cog refuse to commit. Restore
-# tracked files from the object store .git carries.
-git checkout -- .
+# Restore tracked files omitted by directory mount ignore rules.
+git checkout -- . 2>/dev/null || true
 # Fetch remote tags when the remote already answers; a brand-new bare
 # repo with no refs yet returns empty here cleanly. Use an explicit
 # refspec with + so tags present on origin always match origin even if
