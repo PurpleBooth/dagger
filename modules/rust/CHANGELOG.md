@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## rust-v0.2.1 - 2027-01-02
+#### Bug Fixes
+- (**rust**) lock cargo caches, exclude target by default, expose toolchain - (4b13b2c) - Billie Thompson
+
+- - -
+
 ## rust-v0.2.0 - 2027-01-01
 #### Features
 - (**rust**) add lockfile freshness check - (46c5b25) - Billie Thompson
