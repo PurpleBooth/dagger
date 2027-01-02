@@ -246,10 +246,22 @@ rm -rf /var/lib/apt/lists/*
       cleaned
     }
     if (extraComponents.length > 0) {
-      withAudit.withExec([
-        "bash", "-c",
-        `rustup toolchain install && rustup component add ${extraComponents.join(" ")}`,
-      ])
+      withAudit.withExec(["bash", "-c", ```sh
+set -euo pipefail
+tc=""
+if [ -f /src/rust-toolchain.toml ]; then
+  tc=$(sed -n 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"\([^"]*\)".*//p' /src/rust-toolchain.toml | head -n 1)
+elif [ -f /src/rust-toolchain ]; then
+  tc=$(head -n 1 /src/rust-toolchain | tr -d '[:space:]')
+fi
+if [ -n "$tc" ]; then
+  rustup toolchain install "$tc" --profile minimal
+  rustup component add --toolchain "$tc" ${extraComponents.join(" ")}
+else
+  rustup toolchain install
+  rustup component add ${extraComponents.join(" ")}
+fi
+```])
     } else {
       withAudit
     }
