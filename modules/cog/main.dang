@@ -162,9 +162,11 @@ fi
 # tracked files from the object store .git carries.
 git checkout -- .
 # Fetch remote tags when the remote already answers; a brand-new bare
-# repo with no refs yet returns empty here cleanly.
+# repo with no refs yet returns empty here cleanly. Plain --tags (no
+# --force) avoids "would clobber existing tag" when the clone already
+# carries the remote's tags.
 if git ls-remote --tags origin 2>/dev/null | grep -q .; then
-  git fetch --tags --force origin
+  git fetch --tags origin
 fi
 # weft (and any fetch-based clone) checks out detached, and cog.toml's
 # branch_whitelist only allows the release branch — re-attach HEAD.
