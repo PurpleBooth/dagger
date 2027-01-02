@@ -341,7 +341,7 @@ cargo-audit --version
   clippy: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "clippy"] + excludeFlags + ["--all-targets", "--workspace", "--", "-D", "warnings"]
+      ["cargo", "clippy"] + excludeFlags + ["--all-targets", "--", "-D", "warnings"]
     } else {
       ["cargo", "clippy", "--workspace"] + excludeFlags + ["--all-targets", "--", "-D", "warnings"]
     }
@@ -355,7 +355,7 @@ cargo-audit --version
   test: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "test"] + excludeFlags + ["--workspace"]
+      ["cargo", "test"] + excludeFlags
     } else {
       ["cargo", "test", "--workspace"] + excludeFlags
     }
@@ -370,7 +370,7 @@ cargo-audit --version
   workspaceBuild: Void @check {
     let skipWorkspace = noWorkspace or excludeMembers.length > 0
     let args = if (skipWorkspace) {
-      ["cargo", "build"] + excludeFlags + ["--workspace"]
+      ["cargo", "build"] + excludeFlags
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
@@ -379,14 +379,19 @@ cargo-audit --version
   }
 
   """
-  Composite `@check` for standard Rust repos: runs `lockfile`, `fmt`,
-  `clippy`, and `test` (honouring `excludeMembers` / `excludePackages`).
+  Composite `@check` for standard Rust repos: runs `fmt`, `clippy`,
+  and `test` (honouring `excludeMembers` / `excludePackages`), plus
+  `lockfile` when no members are excluded from disk.
   Consumers keep `[modules.rust] main = false` and skip the individual
   raw checks so `dagger check` runs `Rust.standard` without pulling in
   `deny`, `audit`, `workspaceBuild`, or `fixAll` unless explicitly wanted.
   """
   standard: Void @check {
-    lockfile()
+    if (excludeMembers.length == 0) {
+      lockfile()
+    } else {
+      null
+    }
     fmt()
     clippy()
     test()
@@ -428,13 +433,9 @@ cargo-audit --version
   build.
   """
   lockfile: Void @check {
-    let skipWorkspace = noWorkspace or excludeMembers.length > 0
-    let args = if (skipWorkspace) {
-      ["cargo", "metadata", "--locked", "--format-version", "1"] + metaExcludeFlags
-    } else {
-      ["cargo", "metadata", "--locked", "--format-version", "1"]
-    }
-    base.withExec(args).sync
+    base
+      .withExec(["cargo", "metadata", "--locked", "--format-version", "1"])
+      .sync
     null
   }
 
