@@ -332,9 +332,11 @@ cargo-audit --version
   cargo fmt --all --check over the workspace.
   """
   fmt: Void @check {
-    base
-      .withExec(["cargo", "fmt", "--all", "--check"])
-      .sync
+    if (excludeMembers.length > 0) {
+      base.withExec(["cargo", "fmt", "--check"] + excludeFlags).sync
+    } else {
+      base.withExec(["cargo", "fmt", "--all", "--check"]).sync
+    }
     null
   }
 
