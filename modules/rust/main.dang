@@ -349,7 +349,7 @@ cargo-audit --version
   """
   workspaceBuild: Void @check {
     let args = if (excludeMembers.length > 0) {
-      ["cargo", "build"] + excludeFlags
+      ["cargo", "check"] + excludeFlags
     } else {
       ["cargo", "build", "--workspace"] + excludeFlags
     }
@@ -407,9 +407,12 @@ cargo-audit --version
   build.
   """
   lockfile: Void @check {
-    base
-      .withExec(["bash", "-c", "cargo metadata --locked --format-version 1 > /dev/null"])
-      .sync
+    let args = if (excludeMembers.length > 0) {
+      ["cargo", "metadata", "--locked", "--format-version", "1"] + excludeFlags
+    } else {
+      ["cargo", "metadata", "--locked", "--format-version", "1"]
+    }
+    base.withExec(args).sync
     null
   }
 
